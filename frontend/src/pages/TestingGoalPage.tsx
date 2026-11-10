@@ -1,0 +1,177 @@
+import type { FormEvent } from 'react'
+import { AssistantResponse } from '../components/AssistantResponse'
+import { EmptyState } from '../components/EmptyState'
+import { Icon } from '../components/Icon'
+import { TestingGoalInput } from '../components/TestingGoalInput'
+import type { AssistantMessage, Inspection } from '../types'
+import { getElementId, getElementLabel } from '../utils/inspection'
+
+interface TestingGoalPageProps {
+  inspection: Inspection
+  selectedElementIds: string[]
+  goal: string
+  draftMessage: string
+  messages: AssistantMessage[]
+  error: string | null
+  isBusy: boolean
+  isSending: boolean
+  isSubmittingGoal: boolean
+  hasSession: boolean
+  onGoalChange: (value: string) => void
+  onDraftChange: (value: string) => void
+  onAnalyze: () => Promise<void>
+  onSend: () => Promise<void>
+  onToggleElement: (elementId: string) => void
+  onBack: () => void
+}
+
+export default function TestingGoalPage({
+  inspection,
+  selectedElementIds,
+  goal,
+  draftMessage,
+  messages,
+  error,
+  isBusy,
+  isSending,
+  isSubmittingGoal,
+  hasSession,
+  onGoalChange,
+  onDraftChange,
+  onAnalyze,
+  onSend,
+  onToggleElement,
+  onBack,
+}: TestingGoalPageProps) {
+  const selectedElements = inspection.elements.flatMap((element) => {
+    const id = getElementId(element)
+
+    if (!id || !selectedElementIds.includes(id)) {
+      return []
+    }
+
+    return [{ id, label: getElementLabel(element) }]
+  })
+  const hasRequestContext = hasSession && selectedElements.length > 0 && !isBusy
+  const canAnalyze = hasRequestContext && goal.trim().length > 0
+  const hasAssistantReply = messages.some((message) => message.role === 'assistant')
+  const canSend =
+    hasRequestContext && hasAssistantReply && draftMessage.trim().length > 0
+
+  function handleReply(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+
+    if (canSend) {
+      void onSend()
+    }
+  }
+
+  return (
+    <section className="page-content" aria-labelledby="goal-title">
+      <div className="page-heading">
+        <h1 id="goal-title">What would you like to test?</h1>
+      </div>
+
+      <div className="goal-grid">
+        <div className="goal-column">
+          <TestingGoalInput
+            goal={goal}
+            canAnalyze={canAnalyze}
+            isBusy={isBusy}
+            isSubmitting={isSubmittingGoal}
+            onChange={onGoalChange}
+            onAnalyze={onAnalyze}
+          />
+
+          <section
+            className="panel goal-selection-panel"
+            aria-labelledby="selected-title"
+          >
+            <div className="panel-heading">
+              <h2 id="selected-title">Selected elements</h2>
+              <button className="text-button" onClick={onBack}>
+                Change selection
+              </button>
+            </div>
+            {selectedElements.length === 0 ? (
+              <EmptyState icon="elements" title="No elements selected" />
+            ) : (
+              <ul className="goal-selected-elements">
+                {selectedElements.map(({ id, label }) => (
+                  <li key={id}>
+                    <label className="element-choice">
+                      <input
+                        type="checkbox"
+                        checked
+                        disabled={isBusy}
+                        onChange={() => onToggleElement(id)}
+                      />
+                      <span className="element-label">{label}</span>
+                    </label>
+                    <span className="element-id">{id}</span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </section>
+        </div>
+
+        <section className="panel assistant-panel" aria-labelledby="assistant-title">
+          <div className="assistant-heading">
+            <span className="assistant-mark">
+              <Icon name="assistant" size={25} />
+            </span>
+            <h2 id="assistant-title">Assistant</h2>
+          </div>
+
+          <AssistantResponse messages={messages} isSending={isSending} />
+
+          {error && (
+            <p className="assistant-error" role="alert">{error}</p>
+          )}
+
+          <form className="assistant-reply-form" onSubmit={handleReply}>
+            <label className="sr-only" htmlFor="assistant-reply">
+              Reply to assistant
+            </label>
+            <textarea
+              id="assistant-reply"
+              value={draftMessage}
+              onChange={(event) => onDraftChange(event.target.value)}
+              placeholder="Reply to the assistant"
+              rows={2}
+              disabled={isBusy || !hasAssistantReply}
+              required
+            />
+            <button
+              className="button button-primary"
+              type="submit"
+              disabled={!canSend}
+              aria-busy={isSending && !isSubmittingGoal}
+            >
+              {isSending && !isSubmittingGoal && (
+                <span className="loading-spinner" aria-hidden="true" />
+              )}
+              Send
+            </button>
+          </form>
+        </section>
+      </div>
+
+      <footer className="goal-footer">
+        <button className="button button-secondary" onClick={onBack}>
+          <Icon name="arrow-left" size={20} />
+          Back to inspection
+        </button>
+        <button
+          className="button button-primary"
+          disabled
+          title="Separate goal saving is unavailable"
+        >
+          <Icon name="save" size={19} />
+          Save goal
+        </button>
+      </footer>
+    </section>
+  )
+}

@@ -2,9 +2,15 @@ import { Icon } from './Icon'
 
 interface ElementSelectionProps {
   selectedElementIds: string[]
+  canSetGoal: boolean
+  onSetGoal: () => void
 }
 
-export function ElementSelection({ selectedElementIds }: ElementSelectionProps) {
+export function ElementSelection({
+  selectedElementIds,
+  canSetGoal,
+  onSetGoal,
+}: ElementSelectionProps) {
   const selectionCount = selectedElementIds.length
   const selectionLabel = selectionCount === 0
     ? 'No elements selected'
@@ -23,8 +29,9 @@ export function ElementSelection({ selectedElementIds }: ElementSelectionProps) 
       </div>
       <button
         className="button button-primary"
-        disabled
-        title={selectionCount > 0 ? 'Unavailable' : 'Select an element first'}
+        disabled={!canSetGoal}
+        title={selectionCount === 0 ? 'Select an element first' : undefined}
+        onClick={onSetGoal}
       >
         Set testing goal
         <Icon name="arrow-right" size={20} />

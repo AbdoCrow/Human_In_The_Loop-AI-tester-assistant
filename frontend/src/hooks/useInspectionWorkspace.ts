@@ -41,6 +41,7 @@ function sortInspections(inspections: Inspection[]): Inspection[] {
 export function useInspectionWorkspace() {
   const [sessionId, setSessionId] = useState(readStoredSessionId)
   const [inspections, setInspections] = useState<Inspection[]>([])
+  const [savedSession, setSavedSession] = useState<SessionSnapshot | null>(null)
   const [activeInspectionId, setActiveInspectionId] = useState<string | null>(null)
   const [selectionByInspection, setSelectionByInspection] = useState(
     () => new Map<string, string[]>(),
@@ -60,17 +61,23 @@ export function useInspectionWorkspace() {
 
   function applySession(snapshot: SessionSnapshot) {
     const savedInspections = sortInspections(snapshot.inspections)
-    const latestInspection = savedInspections[0]
+    const savedContext = savedInspections.find(
+      (inspection) => inspection.inspection_id === snapshot.inspection_id,
+    )
+    const restoredInspection = savedContext ?? savedInspections[0]
 
     setInspections(savedInspections)
-    setActiveInspectionId(latestInspection?.inspection_id ?? null)
-    setUrl(latestInspection?.url ?? '')
+    setActiveInspectionId(restoredInspection?.inspection_id ?? null)
+    setUrl(restoredInspection?.url ?? '')
     setNeedsSessionReload(false)
+    setSavedSession(snapshot)
 
     const savedSelection = new Set(snapshot.selected_element_ids)
     const elementIdCounts = new Map<string, number>()
 
-    for (const inspection of savedInspections) {
+    const selectionContext = savedContext ? [savedContext] : savedInspections
+
+    for (const inspection of selectionContext) {
       for (const element of inspection.elements) {
         const id = getElementId(element)
 
@@ -84,6 +91,11 @@ export function useInspectionWorkspace() {
     const restoredSelections = new Map<string, string[]>()
 
     for (const inspection of savedInspections) {
+      if (savedContext && inspection.inspection_id !== savedContext.inspection_id) {
+        restoredSelections.set(inspection.inspection_id, [])
+        continue
+      }
+
       const selectedIds = inspection.elements
         .map(getElementId)
         .filter((id): id is string => {
@@ -103,6 +115,7 @@ export function useInspectionWorkspace() {
       requestError.status === 404
     ) {
       setSessionId(null)
+      setSavedSession(null)
       setNeedsSessionReload(false)
       storeSessionId(null)
     }
@@ -186,6 +199,7 @@ export function useInspectionWorkspace() {
 
         currentSessionId = session.session_id
         setSessionId(currentSessionId)
+        setSavedSession(null)
         storeSessionId(currentSessionId)
       }
 
@@ -264,6 +278,7 @@ export function useInspectionWorkspace() {
   return {
     sessionId,
     inspections,
+    savedSession,
     activeInspection,
     selectedElementIds,
     url,

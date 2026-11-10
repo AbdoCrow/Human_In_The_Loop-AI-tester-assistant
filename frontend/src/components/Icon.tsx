@@ -37,6 +37,22 @@ const iconPaths = {
     </>
   ),
   'arrow-right': <path d="M4 12h16m-6-6 6 6-6 6" />,
+  'arrow-left': <path d="M20 12H4m6-6-6 6 6 6" />,
+  assistant: (
+    <>
+      <rect x="4" y="7" width="16" height="14" rx="4" />
+      <path d="M12 7V3M10 3h4M9 16c2 2 4 2 6 0M2 12v4M22 12v4" />
+      <circle cx="9" cy="12" r=".8" />
+      <circle cx="15" cy="12" r=".8" />
+    </>
+  ),
+  sparkles: <path d="m12 3 2.4 6.6L21 12l-6.6 2.4L12 21l-2.4-6.6L3 12l6.6-2.4ZM20 2v4M18 4h4" />,
+  save: (
+    <>
+      <path d="M4 3h13l4 4v14H3V3ZM7 3v6h10V3M7 21v-8h10v8" />
+      <path d="M14 5v2" />
+    </>
+  ),
   info: (
     <>
       <circle cx="12" cy="12" r="9" />

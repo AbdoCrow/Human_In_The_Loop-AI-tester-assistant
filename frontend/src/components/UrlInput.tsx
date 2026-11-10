@@ -28,6 +28,7 @@ interface UrlInputProps {
   status: InspectionRequestStatus
   onUrlChange: (value: string) => void
   onInspect: (url: string) => Promise<void>
+  disabled?: boolean
 }
 
 const requestLabels: Record<InspectionRequestStatus, string> = {
@@ -37,13 +38,20 @@ const requestLabels: Record<InspectionRequestStatus, string> = {
   inspecting: 'Inspecting…',
 }
 
-export function UrlInput({ url, status, onUrlChange, onInspect }: UrlInputProps) {
+export function UrlInput({
+  url,
+  status,
+  onUrlChange,
+  onInspect,
+  disabled = false,
+}: UrlInputProps) {
   const [hasBlurred, setHasBlurred] = useState(false)
 
   const validationError = validatePageUrl(url)
   const showValidationError = hasBlurred && validationError.length > 0
   const isBusy = status !== 'idle'
-  const canInspect = Boolean(url.trim()) && !validationError && !isBusy
+  const isBlocked = isBusy || disabled
+  const canInspect = Boolean(url.trim()) && !validationError && !isBlocked
 
   function clearUrl() {
     onUrlChange('')
@@ -77,7 +85,7 @@ export function UrlInput({ url, status, onUrlChange, onInspect }: UrlInputProps)
             placeholder="Enter page URL"
             autoComplete="url"
             spellCheck={false}
-            disabled={isBusy}
+            disabled={isBlocked}
             aria-invalid={showValidationError}
             aria-describedby={showValidationError ? 'url-error' : undefined}
           />
@@ -87,7 +95,7 @@ export function UrlInput({ url, status, onUrlChange, onInspect }: UrlInputProps)
               type="button"
               aria-label="Clear page URL"
               onClick={clearUrl}
-              disabled={isBusy}
+              disabled={isBlocked}
             >
               ×
             </button>

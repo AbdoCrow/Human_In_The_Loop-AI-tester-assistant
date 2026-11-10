@@ -6,13 +6,16 @@ import {
   type MouseEvent,
 } from 'react'
 import { EmptyState } from './components/EmptyState'
+import { AssistantResponse } from './components/AssistantResponse'
 import { Icon, type IconName } from './components/Icon'
 import { WorkflowSteps } from './components/WorkflowSteps'
 import { useInspectionWorkspace } from './hooks/useInspectionWorkspace'
+import { useAssistant } from './hooks/useAssistant'
 import InspectionPage from './pages/InspectionPage'
+import TestingGoalPage from './pages/TestingGoalPage'
 import { formatInspectionTime } from './utils/inspection'
 
-type Page = 'overview' | 'inspect' | 'history'
+type Page = 'overview' | 'inspect' | 'goal' | 'history'
 
 interface NavigationItem {
   label: string
@@ -35,12 +38,13 @@ function App() {
   const {
     sessionId,
     inspections,
+    savedSession,
     activeInspection,
     selectedElementIds,
     url,
     status,
     error,
-    isBusy,
+    isBusy: isWorkspaceBusy,
     needsSessionReload,
     setUrl,
     inspectUrl,
@@ -48,6 +52,17 @@ function App() {
     toggleElement,
     loadSavedSession,
   } = useInspectionWorkspace()
+  const assistant = useAssistant({
+    sessionId,
+    inspection: activeInspection,
+    selectedElementIds,
+    savedSession,
+    isWorkspaceBusy,
+  })
+  const isBusy = isWorkspaceBusy || assistant.isSending
+  const hasSession = sessionId !== null && !needsSessionReload
+  const canSetGoal = hasSession && Boolean(activeInspection) &&
+    selectedElementIds.length > 0 && !isBusy
   const [currentPage, setCurrentPage] = useState<Page>('inspect')
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(
@@ -63,6 +78,8 @@ function App() {
     sessionLabel = 'Loading session…'
   } else if (status === 'creating-session') {
     sessionLabel = 'Creating session…'
+  } else if (assistant.isSending) {
+    sessionLabel = 'Waiting for assistant…'
   } else if (sessionId) {
     sessionLabel = needsSessionReload ? 'Session unavailable' : 'Session connected'
   }
@@ -157,7 +174,8 @@ function App() {
 
         <nav className="navigation" aria-label="Main navigation">
           {navigationItems.map((item) => {
-            const isActive = item.page === currentPage
+            const isActive = item.page === currentPage ||
+              (item.page === 'inspect' && currentPage === 'goal')
             const isUnavailable = !item.page
 
             return (
@@ -246,7 +264,7 @@ function App() {
             </div>
           )}
 
-          {currentPage === 'inspect' && (
+          {(currentPage === 'inspect' || (currentPage === 'goal' && !activeInspection)) && (
             <InspectionPage
               url={url}
               inspection={activeInspection}
@@ -255,6 +273,30 @@ function App() {
               onUrlChange={setUrl}
               onInspect={inspectUrl}
               onToggleElement={toggleElement}
+              onSetGoal={() => navigateToPage('goal')}
+              canSetGoal={canSetGoal}
+              disabled={assistant.isSending}
+            />
+          )}
+
+          {currentPage === 'goal' && activeInspection && (
+            <TestingGoalPage
+              inspection={activeInspection}
+              selectedElementIds={selectedElementIds}
+              goal={assistant.goal}
+              draftMessage={assistant.draftMessage}
+              messages={assistant.messages}
+              error={assistant.error}
+              isBusy={isBusy}
+              isSending={assistant.isSending}
+              isSubmittingGoal={assistant.isSubmittingGoal}
+              hasSession={hasSession}
+              onGoalChange={assistant.setGoal}
+              onDraftChange={assistant.setDraftMessage}
+              onAnalyze={assistant.analyzeSelection}
+              onSend={assistant.sendMessage}
+              onToggleElement={toggleElement}
+              onBack={() => navigateToPage('inspect')}
             />
           )}
 
@@ -336,6 +378,26 @@ function App() {
                   />
                 )}
               </div>
+              {(savedSession?.testing_goal || assistant.allMessages.length > 0) && (
+                <section
+                  className="panel session-activity"
+                  aria-labelledby="session-activity-title"
+                >
+                  <h2 id="session-activity-title">Session conversation</h2>
+                  {savedSession?.testing_goal && (
+                    <div className="saved-goal">
+                      <h3>Saved goal</h3>
+                      <p>{savedSession.testing_goal}</p>
+                    </div>
+                  )}
+                  {assistant.allMessages.length > 0 && (
+                    <AssistantResponse
+                      messages={assistant.allMessages}
+                      isSending={assistant.isSending}
+                    />
+                  )}
+                </section>
+              )}
             </section>
           )}
         </main>

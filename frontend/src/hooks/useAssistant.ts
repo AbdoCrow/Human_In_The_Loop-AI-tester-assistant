@@ -1,0 +1,235 @@
+import { useEffect, useRef, useState } from 'react'
+import { requestAssistantReply } from '../api/client'
+import type { AssistantMessage, Inspection, SessionSnapshot } from '../types'
+import { getElementId } from '../utils/inspection'
+
+interface UseAssistantOptions {
+  sessionId: string | null
+  inspection: Inspection | null
+  selectedElementIds: string[]
+  savedSession: SessionSnapshot | null
+  isWorkspaceBusy: boolean
+}
+
+type RequestKind = 'goal' | 'message'
+
+interface PendingRequest {
+  inspectionId: string
+  kind: RequestKind
+}
+
+interface RequestError {
+  inspectionId: string
+  message: string
+}
+
+export function useAssistant({
+  sessionId,
+  inspection,
+  selectedElementIds,
+  savedSession,
+  isWorkspaceBusy,
+}: UseAssistantOptions) {
+  const [goals, setGoals] = useState(() => new Map<string, string>())
+  const [draftMessages, setDraftMessages] = useState(() => new Map<string, string>())
+  const [allMessages, setAllMessages] = useState<AssistantMessage[]>([])
+  const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null)
+  const [requestError, setRequestError] = useState<RequestError | null>(null)
+  const activeRequest = useRef<AbortController | null>(null)
+
+  const inspectionId = inspection?.inspection_id ?? null
+  const goal = inspectionId ? goals.get(inspectionId) ?? '' : ''
+  const draftMessage = inspectionId ? draftMessages.get(inspectionId) ?? '' : ''
+  const messages = inspectionId
+    ? allMessages.filter((message) => message.inspection_id === inspectionId)
+    : []
+  const error = requestError?.inspectionId === inspectionId
+    ? requestError.message
+    : null
+  const isSending = pendingRequest !== null
+
+  useEffect(() => {
+    setGoals(new Map())
+    setDraftMessages(new Map())
+    setAllMessages([])
+    setRequestError(null)
+    setPendingRequest(null)
+
+    return () => {
+      activeRequest.current?.abort()
+      activeRequest.current = null
+    }
+  }, [sessionId])
+
+  useEffect(() => {
+    if (!savedSession || !sessionId) {
+      return
+    }
+
+    let savedInspectionId: string | null = null
+
+    if (savedSession.inspection_id) {
+      const matchingInspection = savedSession.inspections.find(
+        (item) => item.inspection_id === savedSession.inspection_id,
+      )
+      savedInspectionId = matchingInspection?.inspection_id ?? null
+    } else if (savedSession.inspections.length === 1) {
+      savedInspectionId = savedSession.inspections[0].inspection_id
+    }
+
+    const onlyInspectionId = savedSession.inspections.length === 1
+      ? savedSession.inspections[0].inspection_id
+      : null
+
+    setAllMessages(
+      savedSession.assistant_messages.map((message) => ({
+        ...message,
+        inspection_id: message.inspection_id ?? onlyInspectionId,
+      })),
+    )
+
+    if (savedInspectionId && savedSession.testing_goal !== null) {
+      const contextId = savedInspectionId
+      const savedGoal = savedSession.testing_goal
+
+      setGoals((previous) => {
+        const nextGoals = new Map(previous)
+        nextGoals.set(contextId, previous.get(contextId) ?? savedGoal)
+        return nextGoals
+      })
+    }
+  }, [savedSession, sessionId])
+
+  function setGoal(value: string) {
+    if (!inspectionId || isSending) {
+      return
+    }
+
+    setGoals((previous) => {
+      const nextGoals = new Map(previous)
+      nextGoals.set(inspectionId, value)
+      return nextGoals
+    })
+  }
+
+  function setDraftMessage(value: string) {
+    if (!inspectionId || isSending) {
+      return
+    }
+
+    setDraftMessages((previous) => {
+      const nextDrafts = new Map(previous)
+      nextDrafts.set(inspectionId, value)
+      return nextDrafts
+    })
+  }
+
+  async function submit(kind: RequestKind): Promise<void> {
+    const text = (kind === 'goal' ? goal : draftMessage).trim()
+
+    if (
+      !sessionId ||
+      !inspection ||
+      !text ||
+      selectedElementIds.length === 0 ||
+      isWorkspaceBusy ||
+      activeRequest.current
+    ) {
+      return
+    }
+
+    const currentInspectionId = inspection.inspection_id
+    const selectedIds = [...selectedElementIds]
+    const availableIds = inspection.elements.map(getElementId)
+    const hasValidSelection = selectedIds.every(
+      (id) => availableIds.filter((availableId) => availableId === id).length === 1,
+    )
+
+    if (!hasValidSelection) {
+      setRequestError({
+        inspectionId: currentInspectionId,
+        message: 'Select elements from the current inspection.',
+      })
+      return
+    }
+
+    const controller = new AbortController()
+    activeRequest.current = controller
+    setPendingRequest({ inspectionId: currentInspectionId, kind })
+    setRequestError(null)
+
+    try {
+      const response = await requestAssistantReply(
+        {
+          session_id: sessionId,
+          inspection_id: currentInspectionId,
+          selected_element_ids: selectedIds,
+          message: text,
+        },
+        controller.signal,
+      )
+
+      if (controller.signal.aborted) {
+        return
+      }
+
+      const submittedMessage: AssistantMessage = {
+        role: 'user',
+        text,
+        inspection_id: currentInspectionId,
+        selected_element_ids: selectedIds,
+        needs_clarification: null,
+        usage: null,
+      }
+      const assistantMessage: AssistantMessage = {
+        role: 'assistant',
+        text: response.reply,
+        inspection_id: currentInspectionId,
+        selected_element_ids: selectedIds,
+        needs_clarification: response.needs_clarification,
+        usage: response.usage,
+      }
+
+      // Failed submissions remain in the input instead of appearing as delivered.
+      setAllMessages((previous) => [...previous, submittedMessage, assistantMessage])
+
+      if (kind === 'message') {
+        setDraftMessages((previous) => {
+          const nextDrafts = new Map(previous)
+          nextDrafts.set(currentInspectionId, '')
+          return nextDrafts
+        })
+      }
+    } catch (requestFailure) {
+      if (!controller.signal.aborted) {
+        setRequestError({
+          inspectionId: currentInspectionId,
+          message: requestFailure instanceof Error
+            ? requestFailure.message
+            : 'The assistant request failed.',
+        })
+      }
+    } finally {
+      if (activeRequest.current === controller) {
+        activeRequest.current = null
+        setPendingRequest(null)
+      }
+    }
+  }
+
+  return {
+    goal,
+    draftMessage,
+    messages,
+    allMessages,
+    error,
+    isSending,
+    isSubmittingGoal:
+      pendingRequest?.inspectionId === inspectionId &&
+      pendingRequest.kind === 'goal',
+    setGoal,
+    setDraftMessage,
+    analyzeSelection: () => submit('goal'),
+    sendMessage: () => submit('message'),
+  }
+}

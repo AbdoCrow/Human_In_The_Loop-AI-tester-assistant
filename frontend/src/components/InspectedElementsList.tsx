@@ -9,6 +9,7 @@ interface InspectedElementsListProps {
   selectedElementIds: string[]
   isLoading: boolean
   onToggleElement: (elementId: string) => void
+  disabled?: boolean
 }
 
 function formatFieldName(field: string): string {
@@ -28,6 +29,7 @@ export function InspectedElementsList({
   selectedElementIds,
   isLoading,
   onToggleElement,
+  disabled = false,
 }: InspectedElementsListProps) {
   const [search, setSearch] = useState('')
   const [expandedIndex, setExpandedIndex] = useState<number | null>(null)
@@ -119,7 +121,7 @@ export function InspectedElementsList({
                         <input
                           type="checkbox"
                           checked={isSelected}
-                          disabled={Boolean(selectionUnavailable)}
+                          disabled={disabled || Boolean(selectionUnavailable)}
                           onChange={() => {
                             if (elementId) {
                               onToggleElement(elementId)

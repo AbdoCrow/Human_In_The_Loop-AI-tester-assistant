@@ -1,4 +1,12 @@
-import type { CreatedSession, Inspection, SessionSnapshot } from '../types'
+import type {
+  AssistantMessage,
+  AssistantReply,
+  AssistantRequest,
+  AssistantUsage,
+  CreatedSession,
+  Inspection,
+  SessionSnapshot,
+} from '../types'
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '')
 const requestTimeoutMs = 60_000
@@ -22,6 +30,105 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNonemptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
+}
+
+function readOptionalText(value: unknown, field: string): string | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+
+  if (typeof value !== 'string') {
+    throw new ApiError(`The API returned an invalid ${field}.`)
+  }
+
+  return value
+}
+
+function readOptionalBoolean(value: unknown, field: string): boolean | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+
+  if (typeof value !== 'boolean') {
+    throw new ApiError(`The API returned an invalid ${field}.`)
+  }
+
+  return value
+}
+
+function readOptionalNumber(value: unknown, field: string): number | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
+    throw new ApiError(`The API returned an invalid ${field}.`)
+  }
+
+  return value
+}
+
+function readOptionalElementIds(value: unknown): string[] | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+
+  if (!Array.isArray(value) || !value.every(isNonemptyString)) {
+    throw new ApiError('The API returned invalid selected element IDs.')
+  }
+
+  return value
+}
+
+function readAssistantUsage(value: Record<string, unknown>): AssistantUsage {
+  return {
+    model: readOptionalText(value.model, 'model name'),
+    total_tokens: readOptionalNumber(value.total_tokens, 'token count'),
+    tokens_estimated: readOptionalBoolean(value.tokens_estimated, 'token estimate flag'),
+    response_time_ms: readOptionalNumber(value.response_time_ms, 'response time'),
+  }
+}
+
+function readSavedMessage(value: unknown): AssistantMessage {
+  if (typeof value === 'string') {
+    return {
+      role: 'unknown',
+      text: value,
+      inspection_id: null,
+      selected_element_ids: null,
+      needs_clarification: null,
+      usage: null,
+    }
+  }
+
+  if (!isRecord(value)) {
+    throw new ApiError('The API returned an invalid saved message.')
+  }
+
+  const text = [value.content, value.reply, value.message, value.text].find(
+    (candidate) => typeof candidate === 'string',
+  )
+
+  if (typeof text !== 'string') {
+    throw new ApiError('The API returned a saved message without text.')
+  }
+
+  let role: AssistantMessage['role'] = 'unknown'
+
+  if (value.role === 'user' || value.role === 'assistant') {
+    role = value.role
+  } else if (typeof value.reply === 'string') {
+    role = 'assistant'
+  }
+
+  return {
+    role,
+    text,
+    inspection_id: readOptionalText(value.inspection_id, 'message inspection ID'),
+    selected_element_ids: readOptionalElementIds(value.selected_element_ids),
+    needs_clarification: readOptionalBoolean(value.needs_clarification, 'clarification flag'),
+    usage: readAssistantUsage(isRecord(value.usage) ? value.usage : value),
+  }
 }
 
 function readErrorMessage(body: unknown, status: number): string {
@@ -188,17 +295,47 @@ export async function getSession(
     throw new ApiError('The API returned duplicate inspection IDs.')
   }
 
-  const selectedIds = response.selected_element_ids
+  const savedMessages = response.assistant_messages
 
-  if (
-    selectedIds !== undefined &&
-    (!Array.isArray(selectedIds) || !selectedIds.every(isNonemptyString))
-  ) {
-    throw new ApiError('The API returned invalid selected element IDs.')
+  if (savedMessages !== undefined && savedMessages !== null && !Array.isArray(savedMessages)) {
+    throw new ApiError('The API returned invalid saved messages.')
   }
 
   return {
     inspections,
-    selected_element_ids: selectedIds ?? [],
+    selected_element_ids: readOptionalElementIds(response.selected_element_ids) ?? [],
+    inspection_id: readOptionalText(response.inspection_id, 'session inspection ID'),
+    testing_goal: readOptionalText(response.testing_goal, 'testing goal'),
+    assistant_messages: (savedMessages ?? []).map(readSavedMessage),
+  }
+}
+
+export async function requestAssistantReply(
+  request: AssistantRequest,
+  signal?: AbortSignal,
+): Promise<AssistantReply> {
+  const response = await requestJson('/assistant', {
+    method: 'POST',
+    body: {
+      session_id: request.session_id,
+      inspection_id: request.inspection_id,
+      selected_element_ids: request.selected_element_ids,
+      message: request.message,
+    },
+    signal,
+  })
+
+  if (
+    !isRecord(response) ||
+    !isNonemptyString(response.reply) ||
+    typeof response.needs_clarification !== 'boolean'
+  ) {
+    throw new ApiError('The API returned an incomplete assistant reply.')
+  }
+
+  return {
+    reply: response.reply,
+    needs_clarification: response.needs_clarification,
+    usage: readAssistantUsage(response),
   }
 }

@@ -14,6 +14,9 @@ interface InspectionPageProps {
   onUrlChange: (value: string) => void
   onInspect: (url: string) => Promise<void>
   onToggleElement: (elementId: string) => void
+  onSetGoal: () => void
+  canSetGoal: boolean
+  disabled?: boolean
 }
 
 export default function InspectionPage({
@@ -24,6 +27,9 @@ export default function InspectionPage({
   onUrlChange,
   onInspect,
   onToggleElement,
+  onSetGoal,
+  canSetGoal,
+  disabled = false,
 }: InspectionPageProps) {
   const isBusy = status !== 'idle'
 
@@ -42,6 +48,7 @@ export default function InspectionPage({
         status={status}
         onUrlChange={onUrlChange}
         onInspect={onInspect}
+        disabled={disabled}
       />
 
       <div className="inspection-grid">
@@ -62,7 +69,7 @@ export default function InspectionPage({
               </button>
               <button
                 className="button button-secondary button-small"
-                disabled={!inspection || isBusy}
+                disabled={!inspection || isBusy || disabled}
                 title={!inspection ? 'Inspect a page first' : undefined}
                 onClick={() => {
                   if (inspection) {
@@ -109,6 +116,7 @@ export default function InspectionPage({
             selectedElementIds={selectedElementIds}
             isLoading={isBusy}
             onToggleElement={onToggleElement}
+            disabled={disabled}
           />
           {inspection && !isBusy && (
             <div className="inspection-source">
@@ -124,7 +132,11 @@ export default function InspectionPage({
         </section>
       </div>
 
-      <ElementSelection selectedElementIds={selectedElementIds} />
+      <ElementSelection
+        selectedElementIds={selectedElementIds}
+        canSetGoal={canSetGoal}
+        onSetGoal={onSetGoal}
+      />
     </section>
   )
 }
