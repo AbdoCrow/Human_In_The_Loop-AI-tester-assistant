@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useState, type FormEvent } from 'react'
+import type { InspectionRequestStatus } from '../types'
 import { Icon } from './Icon'
 
 function validatePageUrl(value: string): string {
@@ -22,19 +23,40 @@ function validatePageUrl(value: string): string {
   return ''
 }
 
-export function UrlInput() {
-  const [url, setUrl] = useState('')
+interface UrlInputProps {
+  url: string
+  status: InspectionRequestStatus
+  onUrlChange: (value: string) => void
+  onInspect: (url: string) => Promise<void>
+}
+
+const requestLabels: Record<InspectionRequestStatus, string> = {
+  idle: 'Inspect page',
+  'loading-session': 'Loading session…',
+  'creating-session': 'Creating session…',
+  inspecting: 'Inspecting…',
+}
+
+export function UrlInput({ url, status, onUrlChange, onInspect }: UrlInputProps) {
   const [hasBlurred, setHasBlurred] = useState(false)
 
   const validationError = validatePageUrl(url)
   const showValidationError = hasBlurred && validationError.length > 0
-  const inputDescription = showValidationError
-    ? 'url-error inspection-availability'
-    : 'inspection-availability'
+  const isBusy = status !== 'idle'
+  const canInspect = Boolean(url.trim()) && !validationError && !isBusy
 
   function clearUrl() {
-    setUrl('')
+    onUrlChange('')
     setHasBlurred(false)
+  }
+
+  function handleSubmit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    setHasBlurred(true)
+
+    if (canInspect) {
+      void onInspect(url.trim())
+    }
   }
 
   return (
@@ -43,20 +65,21 @@ export function UrlInput() {
         Page URL
       </label>
 
-      <div className="url-form">
+      <form className="url-form" onSubmit={handleSubmit} noValidate>
         <div className={`url-input-wrap ${showValidationError ? 'has-error' : ''}`}>
           <Icon name="link" size={22} />
           <input
             id="page-url"
             type="url"
             value={url}
-            onChange={(event) => setUrl(event.target.value)}
+            onChange={(event) => onUrlChange(event.target.value)}
             onBlur={() => setHasBlurred(true)}
             placeholder="Enter page URL"
             autoComplete="url"
             spellCheck={false}
+            disabled={isBusy}
             aria-invalid={showValidationError}
-            aria-describedby={inputDescription}
+            aria-describedby={showValidationError ? 'url-error' : undefined}
           />
           {url && (
             <button
@@ -64,6 +87,7 @@ export function UrlInput() {
               type="button"
               aria-label="Clear page URL"
               onClick={clearUrl}
+              disabled={isBusy}
             >
               ×
             </button>
@@ -72,13 +96,18 @@ export function UrlInput() {
 
         <button
           className="button button-primary inspect-button"
-          disabled
-          aria-describedby="inspection-availability"
+          type="submit"
+          disabled={!canInspect}
+          aria-busy={isBusy}
         >
-          <Icon name="search" size={21} />
-          Inspect page
+          {isBusy ? (
+            <span className="loading-spinner" aria-hidden="true" />
+          ) : (
+            <Icon name="search" size={21} />
+          )}
+          {requestLabels[status]}
         </button>
-      </div>
+      </form>
 
       {showValidationError && (
         <p id="url-error" className="field-error" role="alert">
@@ -86,9 +115,6 @@ export function UrlInput() {
         </p>
       )}
 
-      <div className="url-helper">
-        <span id="inspection-availability">Inspection unavailable.</span>
-      </div>
     </div>
   )
 }

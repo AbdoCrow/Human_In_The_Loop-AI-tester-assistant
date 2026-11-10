@@ -8,7 +8,9 @@ import {
 import { EmptyState } from './components/EmptyState'
 import { Icon, type IconName } from './components/Icon'
 import { WorkflowSteps } from './components/WorkflowSteps'
+import { useInspectionWorkspace } from './hooks/useInspectionWorkspace'
 import InspectionPage from './pages/InspectionPage'
+import { formatInspectionTime } from './utils/inspection'
 
 type Page = 'overview' | 'inspect' | 'history'
 
@@ -30,6 +32,22 @@ const navigationItems: NavigationItem[] = [
 ]
 
 function App() {
+  const {
+    sessionId,
+    inspections,
+    activeInspection,
+    selectedElementIds,
+    url,
+    status,
+    error,
+    isBusy,
+    needsSessionReload,
+    setUrl,
+    inspectUrl,
+    selectInspection,
+    toggleElement,
+    loadSavedSession,
+  } = useInspectionWorkspace()
   const [currentPage, setCurrentPage] = useState<Page>('inspect')
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const [isMobile, setIsMobile] = useState(
@@ -38,6 +56,16 @@ function App() {
 
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
+
+  let sessionLabel = 'No session connected'
+
+  if (status === 'loading-session') {
+    sessionLabel = 'Loading session…'
+  } else if (status === 'creating-session') {
+    sessionLabel = 'Creating session…'
+  } else if (sessionId) {
+    sessionLabel = needsSessionReload ? 'Session unavailable' : 'Session connected'
+  }
 
   useEffect(() => {
     const mediaQuery = window.matchMedia(mobileMediaQuery)
@@ -161,7 +189,7 @@ function App() {
           </span>
           <div>
             <strong>Local workspace</strong>
-            <span>No session connected</span>
+            <span>{sessionLabel}</span>
           </div>
           <Icon name="shield" size={18} />
         </div>
@@ -183,14 +211,52 @@ function App() {
           <span className="header-divider" />
           <div className="target-label">
             <span>Target</span>
-            <span className="target-empty">No page inspected</span>
+            {activeInspection ? (
+              <a
+                className="target-url"
+                href={activeInspection.url}
+                title={activeInspection.url}
+                target="_blank"
+                rel="noreferrer"
+              >
+                {activeInspection.url}
+              </a>
+            ) : (
+              <span className="target-empty">No page inspected</span>
+            )}
           </div>
         </header>
 
         <main id="main-content" tabIndex={-1}>
           <WorkflowSteps />
 
-          {currentPage === 'inspect' && <InspectionPage />}
+          {error && (
+            <div className="request-error" role="alert">
+              <Icon name="info" size={19} />
+              <p>{error}</p>
+              {sessionId && needsSessionReload && (
+                <button
+                  className="button button-secondary button-small"
+                  disabled={isBusy}
+                  onClick={() => void loadSavedSession()}
+                >
+                  Retry
+                </button>
+              )}
+            </div>
+          )}
+
+          {currentPage === 'inspect' && (
+            <InspectionPage
+              url={url}
+              inspection={activeInspection}
+              selectedElementIds={selectedElementIds}
+              status={status}
+              onUrlChange={setUrl}
+              onInspect={inspectUrl}
+              onToggleElement={toggleElement}
+            />
+          )}
 
           {currentPage === 'overview' && (
             <section className="page-content" aria-labelledby="overview-title">
@@ -198,12 +264,30 @@ function App() {
                 <h1 id="overview-title">Overview</h1>
               </div>
               <div className="panel overview-panel">
-                <EmptyState icon="search" title="No inspections yet" />
+                {status === 'loading-session' ? (
+                  <div className="request-loading" role="status">
+                    <span className="loading-spinner" aria-hidden="true" />
+                    Loading session…
+                  </div>
+                ) : activeInspection ? (
+                  <div className="overview-inspection">
+                    <Icon name="browser" size={30} />
+                    <h2>{activeInspection.url}</h2>
+                    <time dateTime={activeInspection.inspected_at}>
+                      {formatInspectionTime(activeInspection.inspected_at)}
+                    </time>
+                  </div>
+                ) : (
+                  <EmptyState
+                    icon="search"
+                    title={needsSessionReload ? 'Inspections unavailable' : 'No inspections yet'}
+                  />
+                )}
                 <button
                   className="button button-primary"
                   onClick={() => navigateToPage('inspect')}
                 >
-                  Inspect a page
+                  {activeInspection ? 'Open inspection' : 'Inspect a page'}
                   <Icon name="arrow-right" size={19} />
                 </button>
               </div>
@@ -215,8 +299,42 @@ function App() {
               <div className="page-heading">
                 <h1 id="history-title">Inspection history</h1>
               </div>
-              <div className="panel history-panel">
-                <EmptyState icon="history" title="No inspection history yet" />
+              <div className="panel history-panel" aria-busy={isBusy}>
+                {status === 'loading-session' ? (
+                  <div className="request-loading" role="status">
+                    <span className="loading-spinner" aria-hidden="true" />
+                    Loading history…
+                  </div>
+                ) : inspections.length > 0 ? (
+                  <ul className="inspection-history">
+                    {inspections.map((inspection) => (
+                      <li key={inspection.inspection_id}>
+                        <button
+                          className="inspection-history-item"
+                          disabled={isBusy}
+                          onClick={() => {
+                            selectInspection(inspection.inspection_id)
+                            navigateToPage('inspect')
+                          }}
+                        >
+                          <Icon name="browser" size={23} />
+                          <span>
+                            <strong>{inspection.url}</strong>
+                            <time dateTime={inspection.inspected_at}>
+                              {formatInspectionTime(inspection.inspected_at)}
+                            </time>
+                          </span>
+                          <Icon name="arrow-right" size={19} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <EmptyState
+                    icon="history"
+                    title={needsSessionReload ? 'History unavailable' : 'No inspection history yet'}
+                  />
+                )}
               </div>
             </section>
           )}

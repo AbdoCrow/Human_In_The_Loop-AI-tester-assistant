@@ -1,0 +1,280 @@
+import { useEffect, useRef, useState } from 'react'
+import { ApiError, createSession, getSession, inspectPage } from '../api/client'
+import type { Inspection, InspectionRequestStatus, SessionSnapshot } from '../types'
+import { getElementId } from '../utils/inspection'
+
+const sessionStorageKey = 'web-testing-assistant.session-id'
+
+function readStoredSessionId(): string | null {
+  try {
+    return window.sessionStorage.getItem(sessionStorageKey) || null
+  } catch {
+    return null
+  }
+}
+
+function storeSessionId(sessionId: string | null) {
+  try {
+    if (sessionId) {
+      window.sessionStorage.setItem(sessionStorageKey, sessionId)
+    } else {
+      window.sessionStorage.removeItem(sessionStorageKey)
+    }
+  } catch {
+    // The current session can still be used when browser storage is unavailable.
+  }
+}
+
+function sortInspections(inspections: Inspection[]): Inspection[] {
+  return [...inspections].sort((first, second) => {
+    const firstTime = Date.parse(first.inspected_at)
+    const secondTime = Date.parse(second.inspected_at)
+
+    if (Number.isNaN(firstTime) || Number.isNaN(secondTime)) {
+      return 0
+    }
+
+    return secondTime - firstTime
+  })
+}
+
+export function useInspectionWorkspace() {
+  const [sessionId, setSessionId] = useState(readStoredSessionId)
+  const [inspections, setInspections] = useState<Inspection[]>([])
+  const [activeInspectionId, setActiveInspectionId] = useState<string | null>(null)
+  const [selectionByInspection, setSelectionByInspection] = useState(
+    () => new Map<string, string[]>(),
+  )
+  const [url, setUrl] = useState('')
+  const [status, setStatus] = useState<InspectionRequestStatus>('idle')
+  const [error, setError] = useState<string | null>(null)
+  const [needsSessionReload, setNeedsSessionReload] = useState(Boolean(sessionId))
+  const activeRequest = useRef<AbortController | null>(null)
+
+  const activeInspection =
+    inspections.find((inspection) => inspection.inspection_id === activeInspectionId) ?? null
+  const selectedElementIds = activeInspectionId
+    ? selectionByInspection.get(activeInspectionId) ?? []
+    : []
+  const isBusy = status !== 'idle'
+
+  function applySession(snapshot: SessionSnapshot) {
+    const savedInspections = sortInspections(snapshot.inspections)
+    const latestInspection = savedInspections[0]
+
+    setInspections(savedInspections)
+    setActiveInspectionId(latestInspection?.inspection_id ?? null)
+    setUrl(latestInspection?.url ?? '')
+    setNeedsSessionReload(false)
+
+    const savedSelection = new Set(snapshot.selected_element_ids)
+    const elementIdCounts = new Map<string, number>()
+
+    for (const inspection of savedInspections) {
+      for (const element of inspection.elements) {
+        const id = getElementId(element)
+
+        if (id) {
+          elementIdCounts.set(id, (elementIdCounts.get(id) ?? 0) + 1)
+        }
+      }
+    }
+
+    // Restore a selection only when its ID identifies one saved element.
+    const restoredSelections = new Map<string, string[]>()
+
+    for (const inspection of savedInspections) {
+      const selectedIds = inspection.elements
+        .map(getElementId)
+        .filter((id): id is string => {
+          return id !== null && savedSelection.has(id) && elementIdCounts.get(id) === 1
+        })
+
+      restoredSelections.set(inspection.inspection_id, selectedIds)
+    }
+
+    setSelectionByInspection(restoredSelections)
+  }
+
+  function handleRequestError(requestError: unknown, wasLoadingSession = false) {
+    if (
+      wasLoadingSession &&
+      requestError instanceof ApiError &&
+      requestError.status === 404
+    ) {
+      setSessionId(null)
+      setNeedsSessionReload(false)
+      storeSessionId(null)
+    }
+
+    setError(
+      requestError instanceof Error ? requestError.message : 'The request failed.',
+    )
+  }
+
+  async function loadSavedSession() {
+    if (!sessionId || activeRequest.current) {
+      return
+    }
+
+    const controller = new AbortController()
+    activeRequest.current = controller
+    setStatus('loading-session')
+    setError(null)
+
+    try {
+      const snapshot = await getSession(sessionId, controller.signal)
+
+      if (!controller.signal.aborted) {
+        applySession(snapshot)
+      }
+    } catch (requestError) {
+      if (!controller.signal.aborted) {
+        handleRequestError(requestError, true)
+      }
+    } finally {
+      if (activeRequest.current === controller) {
+        activeRequest.current = null
+        setStatus('idle')
+      }
+    }
+  }
+
+  useEffect(() => {
+    void loadSavedSession()
+
+    return () => {
+      activeRequest.current?.abort()
+      activeRequest.current = null
+    }
+    // Restore the stored session once; new sessions are created only on inspection.
+  }, [])
+
+  async function inspectUrl(requestedUrl: string) {
+    if (activeRequest.current || !requestedUrl.trim()) {
+      return
+    }
+
+    const controller = new AbortController()
+    activeRequest.current = controller
+    setError(null)
+    let wasLoadingSession = false
+
+    try {
+      let currentSessionId = sessionId
+
+      if (currentSessionId && needsSessionReload) {
+        setStatus('loading-session')
+        wasLoadingSession = true
+        const snapshot = await getSession(currentSessionId, controller.signal)
+
+        if (controller.signal.aborted) {
+          return
+        }
+
+        applySession(snapshot)
+        wasLoadingSession = false
+      }
+
+      if (!currentSessionId) {
+        setStatus('creating-session')
+        const session = await createSession(controller.signal)
+
+        if (controller.signal.aborted) {
+          return
+        }
+
+        currentSessionId = session.session_id
+        setSessionId(currentSessionId)
+        storeSessionId(currentSessionId)
+      }
+
+      setStatus('inspecting')
+      const inspection = await inspectPage(
+        currentSessionId,
+        requestedUrl.trim(),
+        controller.signal,
+      )
+
+      if (controller.signal.aborted) {
+        return
+      }
+
+      setInspections((previous) => [
+        inspection,
+        ...previous.filter((item) => item.inspection_id !== inspection.inspection_id),
+      ])
+      setActiveInspectionId(inspection.inspection_id)
+      setSelectionByInspection((previous) => {
+        const nextSelections = new Map(previous)
+        nextSelections.set(inspection.inspection_id, [])
+        return nextSelections
+      })
+      setUrl(inspection.url)
+    } catch (requestError) {
+      if (!controller.signal.aborted) {
+        handleRequestError(requestError, wasLoadingSession)
+      }
+    } finally {
+      if (activeRequest.current === controller) {
+        activeRequest.current = null
+        setStatus('idle')
+      }
+    }
+  }
+
+  function selectInspection(inspectionId: string) {
+    if (isBusy) {
+      return
+    }
+
+    const inspection = inspections.find((item) => item.inspection_id === inspectionId)
+
+    if (inspection) {
+      setActiveInspectionId(inspection.inspection_id)
+      setUrl(inspection.url)
+    }
+  }
+
+  function toggleElement(elementId: string) {
+    if (isBusy || !activeInspection) {
+      return
+    }
+
+    const matchingElements = activeInspection.elements.filter(
+      (element) => getElementId(element) === elementId,
+    )
+
+    if (matchingElements.length !== 1) {
+      return
+    }
+
+    setSelectionByInspection((previous) => {
+      const previousSelection = previous.get(activeInspection.inspection_id) ?? []
+      const nextSelection = previousSelection.includes(elementId)
+        ? previousSelection.filter((id) => id !== elementId)
+        : [...previousSelection, elementId]
+
+      const nextSelections = new Map(previous)
+      nextSelections.set(activeInspection.inspection_id, nextSelection)
+      return nextSelections
+    })
+  }
+
+  return {
+    sessionId,
+    inspections,
+    activeInspection,
+    selectedElementIds,
+    url,
+    status,
+    error,
+    isBusy,
+    needsSessionReload,
+    setUrl,
+    inspectUrl,
+    selectInspection,
+    toggleElement,
+    loadSavedSession,
+  }
+}
