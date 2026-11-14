@@ -1,0 +1,145 @@
+import base64
+from dataclasses import dataclass
+from urllib.parse import urlsplit
+
+from playwright.async_api import Error as PlaywrightError
+from playwright.async_api import Locator, Page
+
+from runner.locator_validation import generate_verified_locator
+
+
+INTERACTIVE_SELECTOR = ", ".join(
+    [
+        "a[href]",
+        "button",
+        'input:not([type="hidden"])',
+        "select",
+        "textarea",
+        '[contenteditable="true"]',
+        '[role="button"]',
+        '[role="checkbox"]',
+        '[role="combobox"]',
+        '[role="link"]',
+        '[role="listbox"]',
+        '[role="menuitem"]',
+        '[role="option"]',
+        '[role="radio"]',
+        '[role="searchbox"]',
+        '[role="slider"]',
+        '[role="spinbutton"]',
+        '[role="switch"]',
+        '[role="tab"]',
+        '[role="textbox"]',
+    ]
+)
+
+
+@dataclass
+class DiscoveredElement:
+    record: dict[str, object]
+    locator: Locator
+
+
+def validate_url(url: str) -> str:
+    cleaned_url = url.strip()
+
+    try:
+        parsed_url = urlsplit(cleaned_url)
+        valid_url = parsed_url.scheme in ("http", "https") and parsed_url.hostname
+    except ValueError:
+        valid_url = False
+
+    if not valid_url:
+        raise ValueError("Enter a complete HTTP or HTTPS page URL.")
+
+    return cleaned_url
+
+
+async def discover_elements(page: Page) -> list[DiscoveredElement]:
+    controls = page.locator(INTERACTIVE_SELECTOR)
+    control_count = await controls.count()
+    discovered_elements = []
+
+    for index in range(control_count):
+        source = controls.nth(index)
+        locator, match_count = await generate_verified_locator(source)
+        aria_snapshot = await locator.aria_snapshot(timeout=5_000)
+        first_line = aria_snapshot.splitlines()[0] if aria_snapshot else ""
+        description = first_line.strip().removeprefix("- ").removesuffix(":")
+        label = description
+
+        if not label:
+            label = (
+                await locator.get_attribute("aria-label")
+                or await locator.get_attribute("placeholder")
+                or str(locator)
+            )
+
+        record = {
+            "element_id": f"E{index + 1}",
+            "label": label,
+            "role": description.split(" ", 1)[0] if description else None,
+            "locator": str(locator),
+            "match_count": match_count,
+        }
+        discovered_elements.append(DiscoveredElement(record, locator))
+
+    return discovered_elements
+
+
+async def read_viewport_state(page: Page) -> dict[str, object]:
+    return await page.evaluate(
+        """() => ({
+            width: window.innerWidth,
+            height: window.innerHeight,
+            scroll_x: window.scrollX,
+            scroll_y: window.scrollY,
+            url: window.location.href
+        })"""
+    )
+
+
+async def capture_preview(
+    page: Page,
+    discovered_elements: list[DiscoveredElement],
+) -> dict[str, object]:
+    # Screenshot capture waits for fonts, so measure only after fonts are ready too.
+    await page.evaluate("() => document.fonts.ready")
+    initial_viewport = await read_viewport_state(page)
+    elements = []
+
+    for discovered in discovered_elements:
+        try:
+            # Reading a box does not scroll offscreen controls into view.
+            bounding_box = await discovered.locator.bounding_box(timeout=1_000)
+        except PlaywrightError:
+            bounding_box = None
+
+        elements.append({**discovered.record, "bounding_box": bounding_box})
+
+    screenshot = await page.screenshot(scale="css", full_page=False)
+    final_viewport = await read_viewport_state(page)
+
+    if final_viewport != initial_viewport:
+        raise RuntimeError("The page moved or resized during capture. Inspect it again.")
+
+    return {
+        "url": page.url,
+        "elements": elements,
+        "preview": {
+            "image_base64": base64.b64encode(screenshot).decode("ascii"),
+            "viewport_width": initial_viewport["width"],
+            "viewport_height": initial_viewport["height"],
+        },
+    }
+
+
+async def inspect_page(page: Page, url: str) -> dict[str, object]:
+    inspected_url = validate_url(url)
+    response = await page.goto(inspected_url, wait_until="load", timeout=30_000)
+
+    if response is not None and not response.ok:
+        raise RuntimeError(f"The page returned HTTP {response.status}.")
+
+    discovered_elements = await discover_elements(page)
+    return await capture_preview(page, discovered_elements)
