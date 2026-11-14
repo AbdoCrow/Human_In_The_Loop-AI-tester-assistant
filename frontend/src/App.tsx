@@ -46,9 +46,13 @@ function App() {
     status,
     error,
     isBusy: isWorkspaceBusy,
+    canRefreshPreview,
+    isRefreshingPreview,
+    previewError,
     needsSessionReload,
     setUrl,
     inspectUrl,
+    refreshPreview,
     selectInspection,
     selectElement,
     toggleElement,
@@ -275,6 +279,10 @@ function App() {
               status={status}
               onUrlChange={setUrl}
               onInspect={inspectUrl}
+              canRefreshPreview={canRefreshPreview}
+              isRefreshingPreview={isRefreshingPreview}
+              previewError={previewError}
+              onRefreshPreview={refreshPreview}
               onSelectElement={selectElement}
               onToggleElement={toggleElement}
               onSetGoal={() => navigateToPage('goal')}

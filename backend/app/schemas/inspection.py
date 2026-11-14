@@ -20,6 +20,16 @@ class Preview(BaseModel):
     image_base64: str = Field(min_length=1)
     viewport_width: int = Field(gt=0)
     viewport_height: int = Field(gt=0)
+    scroll_x: float = Field(allow_inf_nan=False)
+    scroll_y: float = Field(allow_inf_nan=False)
+    page_width: int = Field(gt=0)
+    page_height: int = Field(gt=0)
+
+
+class PreviewRequest(BaseModel):
+    session_id: str = Field(min_length=1)
+    scroll_delta_x: float = Field(default=0, allow_inf_nan=False)
+    scroll_delta_y: float = Field(default=0, allow_inf_nan=False)
 
 
 class InspectionResponse(BaseModel):

@@ -4,7 +4,7 @@ import struct
 import unittest
 
 from runner.inspection import capture_preview, discover_elements, read_viewport_state
-from runner.main import InspectionRunner
+from runner.main import InspectionRunner, PreviewUnavailableError
 
 
 TEST_URL = os.environ.get("INSPECTION_TEST_URL")
@@ -122,6 +122,89 @@ class InspectionRunnerTests(unittest.IsolatedAsyncioTestCase):
         finally:
             await borrowed_runner.close()
             await existing_page.close()
+
+    async def test_refresh_captures_manual_view_changes_without_navigation(self):
+        await self.runner.inspect(TEST_URL, "current-view")
+        page = self.runner.page
+        navigation_time = await page.evaluate("performance.timeOrigin")
+        await page.get_by_label("Page URL", exact=True).fill(TEST_URL)
+        await page.set_viewport_size({"width": 390, "height": 240})
+        await page.evaluate("window.scrollTo({top: 160, behavior: 'instant'})")
+        viewport = await read_viewport_state(page)
+
+        result = await self.runner.refresh_preview("current-view")
+
+        self.assertIs(self.runner.page, page)
+        self.assertEqual(await page.evaluate("performance.timeOrigin"), navigation_time)
+        self.assertEqual(await page.get_by_label("Page URL", exact=True).input_value(), TEST_URL)
+        self.assertGreater(result["preview"]["scroll_y"], 0)
+        for field in ("scroll_x", "scroll_y", "page_width", "page_height"):
+            self.assertEqual(result["preview"][field], viewport[field])
+        self.assert_preview_dimensions_match(result)
+
+    async def test_scroll_refresh_updates_boxes_and_retains_element_ids(self):
+        await self.runner.inspect(TEST_URL, "scroll-view")
+        page = self.runner.page
+        await page.set_viewport_size({"width": 1280, "height": 240})
+        original = await self.runner.refresh_preview("scroll-view")
+        refreshed = await self.runner.refresh_preview("scroll-view", scroll_delta_y=180)
+
+        self.assertGreater(refreshed["preview"]["scroll_y"], original["preview"]["scroll_y"])
+        self.assertNotEqual(
+            original["preview"]["image_base64"], refreshed["preview"]["image_base64"],
+        )
+        original_ids = {element["locator"]: element["element_id"] for element in original["elements"]}
+        for element in refreshed["elements"]:
+            self.assertEqual(element["element_id"], original_ids[element["locator"]])
+
+        discovered = await discover_elements(page)
+        refreshed_boxes = {element["locator"]: element["bounding_box"] for element in refreshed["elements"]}
+        for element in discovered:
+            actual_box = await element.locator.bounding_box()
+            captured_box = refreshed_boxes[element.record["locator"]]
+            if actual_box is None:
+                self.assertIsNone(captured_box)
+            else:
+                for coordinate in actual_box:
+                    self.assertAlmostEqual(actual_box[coordinate], captured_box[coordinate], places=2)
+
+        top = await self.runner.refresh_preview("scroll-view", scroll_delta_y=-10_000)
+        self.assertEqual(top["preview"]["scroll_y"], 0)
+        self.assert_preview_dimensions_match(refreshed)
+
+    async def test_replaced_or_closed_pages_cannot_be_refreshed(self):
+        await self.runner.inspect(TEST_URL, "first-view")
+        await self.runner.inspect(TEST_URL, "second-view")
+        with self.assertRaises(PreviewUnavailableError):
+            await self.runner.refresh_preview("first-view", scroll_delta_y=100)
+
+        await self.runner.refresh_preview("second-view")
+        await self.runner.page.close()
+        with self.assertRaises(PreviewUnavailableError):
+            await self.runner.refresh_preview("second-view")
+
+    async def test_refresh_rediscovers_changed_controls_without_reassigning_ids(self):
+        original = await self.runner.inspect(TEST_URL, "changing-view")
+        original_ids = {element["locator"]: element["element_id"] for element in original["elements"]}
+        await self.runner.page.get_by_role("button", name="Overview", exact=True).click()
+        overview = await self.runner.refresh_preview("changing-view")
+        self.assertNotEqual(original["preview"]["image_base64"], overview["preview"]["image_base64"])
+
+        added_elements = [element for element in overview["elements"] if element["locator"] not in original_ids]
+        self.assertTrue(added_elements)
+        original_id_values = set(original_ids.values())
+        for element in added_elements:
+            self.assertNotIn(element["element_id"], original_id_values)
+        for element in overview["elements"]:
+            if element["locator"] in original_ids:
+                self.assertEqual(element["element_id"], original_ids[element["locator"]])
+
+        await self.runner.page.get_by_role("button", name="Inspect a page", exact=True).click()
+        restored = await self.runner.refresh_preview("changing-view")
+        self.assertEqual(
+            original_ids,
+            {element["locator"]: element["element_id"] for element in restored["elements"]},
+        )
 
 
 if __name__ == "__main__":

@@ -591,6 +591,23 @@ h2 {
   background: #f2f1f6;
 }
 
+.preview-scroll-controls {
+  display: flex;
+  justify-content: flex-end;
+  gap: 7px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  background: #f8f6fb;
+}
+
+.preview-error {
+  margin-bottom: 12px;
+  color: #a23243;
+  font-size: 12px;
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+
 .browser-dots {
   display: flex;
   gap: 5px;

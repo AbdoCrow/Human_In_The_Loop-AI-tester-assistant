@@ -55,7 +55,13 @@ def validate_url(url: str) -> str:
     return cleaned_url
 
 
-async def discover_elements(page: Page) -> list[DiscoveredElement]:
+async def discover_elements(
+    page: Page,
+    element_ids: dict[str, str] | None = None,
+) -> list[DiscoveredElement]:
+    if element_ids is None:
+        element_ids = {}
+
     controls = page.locator(INTERACTIVE_SELECTOR)
     control_count = await controls.count()
     discovered_elements = []
@@ -75,11 +81,17 @@ async def discover_elements(page: Page) -> list[DiscoveredElement]:
                 or str(locator)
             )
 
+        locator_text = str(locator)
+
+        # Retain IDs across captures, even when controls are added or removed.
+        if locator_text not in element_ids:
+            element_ids[locator_text] = f"E{len(element_ids) + 1}"
+
         record = {
-            "element_id": f"E{index + 1}",
+            "element_id": element_ids[locator_text],
             "label": label,
             "role": description.split(" ", 1)[0] if description else None,
-            "locator": str(locator),
+            "locator": locator_text,
             "match_count": match_count,
         }
         discovered_elements.append(DiscoveredElement(record, locator))
@@ -94,6 +106,8 @@ async def read_viewport_state(page: Page) -> dict[str, object]:
             height: window.innerHeight,
             scroll_x: window.scrollX,
             scroll_y: window.scrollY,
+            page_width: document.documentElement.scrollWidth,
+            page_height: document.documentElement.scrollHeight,
             url: window.location.href
         })"""
     )
@@ -130,16 +144,24 @@ async def capture_preview(
             "image_base64": base64.b64encode(screenshot).decode("ascii"),
             "viewport_width": initial_viewport["width"],
             "viewport_height": initial_viewport["height"],
+            "scroll_x": initial_viewport["scroll_x"],
+            "scroll_y": initial_viewport["scroll_y"],
+            "page_width": initial_viewport["page_width"],
+            "page_height": initial_viewport["page_height"],
         },
     }
 
 
-async def inspect_page(page: Page, url: str) -> dict[str, object]:
+async def inspect_page(
+    page: Page,
+    url: str,
+    element_ids: dict[str, str] | None = None,
+) -> dict[str, object]:
     inspected_url = validate_url(url)
     response = await page.goto(inspected_url, wait_until="load", timeout=30_000)
 
     if response is not None and not response.ok:
         raise RuntimeError(f"The page returned HTTP {response.status}.")
 
-    discovered_elements = await discover_elements(page)
+    discovered_elements = await discover_elements(page, element_ids)
     return await capture_preview(page, discovered_elements)

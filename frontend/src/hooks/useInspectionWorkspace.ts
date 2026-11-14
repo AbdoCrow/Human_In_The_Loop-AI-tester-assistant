@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState } from 'react'
-import { ApiError, createSession, getSession, inspectPage } from '../api/client'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { ApiError, createSession, getSession, inspectPage, refreshInspectionPreview } from '../api/client'
 import type { Inspection, InspectionRequestStatus, SessionSnapshot } from '../types'
 import { findElementById, getElementId } from '../utils/inspection'
 
@@ -43,6 +43,7 @@ export function useInspectionWorkspace() {
   const [inspections, setInspections] = useState<Inspection[]>([])
   const [savedSession, setSavedSession] = useState<SessionSnapshot | null>(null)
   const [activeInspectionId, setActiveInspectionId] = useState<string | null>(null)
+  const [liveInspectionId, setLiveInspectionId] = useState<string | null>(null)
   const [selectionByInspection, setSelectionByInspection] = useState(
     () => new Map<string, string[]>(),
   )
@@ -52,6 +53,10 @@ export function useInspectionWorkspace() {
   const [error, setError] = useState<string | null>(null)
   const [needsSessionReload, setNeedsSessionReload] = useState(Boolean(sessionId))
   const activeRequest = useRef<AbortController | null>(null)
+  const previewRequest = useRef<AbortController | null>(null)
+  const pendingScroll = useRef({ x: 0, y: 0 })
+  const [isRefreshingPreview, setIsRefreshingPreview] = useState(false)
+  const [previewError, setPreviewError] = useState<string | null>(null)
 
   const activeInspection =
     inspections.find((inspection) => inspection.inspection_id === activeInspectionId) ?? null
@@ -63,6 +68,72 @@ export function useInspectionWorkspace() {
     ? detailElementId
     : selectedElementIds[selectedElementIds.length - 1] ?? null
   const isBusy = status !== 'idle'
+  const canRefreshPreview = activeInspectionId !== null && activeInspectionId === liveInspectionId
+
+  const cancelPreviewRefresh = useCallback(() => {
+    previewRequest.current?.abort()
+    previewRequest.current = null
+    pendingScroll.current = { x: 0, y: 0 }
+    setIsRefreshingPreview(false)
+    setPreviewError(null)
+  }, [])
+
+  const refreshPreview = useCallback(async (scrollDeltaX = 0, scrollDeltaY = 0) => {
+    if (!sessionId || !activeInspectionId || activeInspectionId !== liveInspectionId || activeRequest.current) {
+      return
+    }
+
+    // Accumulate wheel movements while a capture is running instead of overlapping requests.
+    pendingScroll.current.x += scrollDeltaX
+    pendingScroll.current.y += scrollDeltaY
+    if (previewRequest.current) {
+      return
+    }
+
+    const controller = new AbortController()
+    previewRequest.current = controller
+    setIsRefreshingPreview(true)
+
+    try {
+      do {
+        const scroll = pendingScroll.current
+        pendingScroll.current = { x: 0, y: 0 }
+        const updatedInspection = await refreshInspectionPreview(
+          sessionId, activeInspectionId, scroll.x, scroll.y, controller.signal,
+        )
+
+        if (controller.signal.aborted) {
+          return
+        }
+
+        setInspections((previous) => previous.map((inspection) => {
+          return inspection.inspection_id === activeInspectionId ? updatedInspection : inspection
+        }))
+        setSelectionByInspection((previous) => {
+          const nextSelections = new Map(previous)
+          const selectedIds = previous.get(activeInspectionId) ?? []
+          nextSelections.set(activeInspectionId, selectedIds.filter((id) => {
+            return findElementById(updatedInspection.elements, id) !== null
+          }))
+          return nextSelections
+        })
+        setPreviewError(null)
+      } while (pendingScroll.current.x !== 0 || pendingScroll.current.y !== 0)
+    } catch (requestError) {
+      if (!controller.signal.aborted) {
+        pendingScroll.current = { x: 0, y: 0 }
+        setPreviewError(requestError instanceof Error ? requestError.message : 'Preview update failed.')
+        if (requestError instanceof ApiError && [404, 409].includes(requestError.status ?? 0)) {
+          setLiveInspectionId(null)
+        }
+      }
+    } finally {
+      if (previewRequest.current === controller) {
+        previewRequest.current = null
+        setIsRefreshingPreview(false)
+      }
+    }
+  }, [sessionId, activeInspectionId, liveInspectionId])
 
   function applySession(snapshot: SessionSnapshot) {
     const savedInspections = sortInspections(snapshot.inspections)
@@ -73,6 +144,7 @@ export function useInspectionWorkspace() {
 
     setInspections(savedInspections)
     setActiveInspectionId(restoredInspection?.inspection_id ?? null)
+    setLiveInspectionId(snapshot.inspection_id)
     setUrl(restoredInspection?.url ?? '')
     setNeedsSessionReload(false)
     setSavedSession(snapshot)
@@ -138,6 +210,7 @@ export function useInspectionWorkspace() {
 
     const controller = new AbortController()
     activeRequest.current = controller
+    cancelPreviewRefresh()
     setStatus('loading-session')
     setError(null)
 
@@ -165,6 +238,9 @@ export function useInspectionWorkspace() {
     return () => {
       activeRequest.current?.abort()
       activeRequest.current = null
+      previewRequest.current?.abort()
+      previewRequest.current = null
+      pendingScroll.current = { x: 0, y: 0 }
     }
     // Restore the stored session once; new sessions are created only on inspection.
   }, [])
@@ -176,6 +252,8 @@ export function useInspectionWorkspace() {
 
     const controller = new AbortController()
     activeRequest.current = controller
+    cancelPreviewRefresh()
+    setLiveInspectionId(null)
     setError(null)
     let wasLoadingSession = false
 
@@ -225,6 +303,7 @@ export function useInspectionWorkspace() {
         ...previous.filter((item) => item.inspection_id !== inspection.inspection_id),
       ])
       setActiveInspectionId(inspection.inspection_id)
+      setLiveInspectionId(inspection.inspection_id)
       setDetailElementId(null)
       setSelectionByInspection((previous) => {
         const nextSelections = new Map(previous)
@@ -252,6 +331,7 @@ export function useInspectionWorkspace() {
     const inspection = inspections.find((item) => item.inspection_id === inspectionId)
 
     if (inspection) {
+      cancelPreviewRefresh()
       setActiveInspectionId(inspection.inspection_id)
       setDetailElementId(null)
       setUrl(inspection.url)
@@ -312,9 +392,13 @@ export function useInspectionWorkspace() {
     status,
     error,
     isBusy,
+    canRefreshPreview,
+    isRefreshingPreview,
+    previewError,
     needsSessionReload,
     setUrl,
     inspectUrl,
+    refreshPreview,
     selectInspection,
     selectElement,
     toggleElement,

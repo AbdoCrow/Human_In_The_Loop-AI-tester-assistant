@@ -1,3 +1,4 @@
+import { useEffect } from 'react'
 import { ElementSelection } from '../components/ElementSelection'
 import { Icon } from '../components/Icon'
 import { InspectedElementsList } from '../components/InspectedElementsList'
@@ -14,6 +15,10 @@ interface InspectionPageProps {
   status: InspectionRequestStatus
   onUrlChange: (value: string) => void
   onInspect: (url: string) => Promise<void>
+  canRefreshPreview: boolean
+  isRefreshingPreview: boolean
+  previewError: string | null
+  onRefreshPreview: (scrollDeltaX?: number, scrollDeltaY?: number) => Promise<void>
   onSelectElement: (elementId: string | null) => void
   onToggleElement: (elementId: string) => void
   onSetGoal: () => void
@@ -29,6 +34,10 @@ export default function InspectionPage({
   status,
   onUrlChange,
   onInspect,
+  canRefreshPreview,
+  isRefreshingPreview,
+  previewError,
+  onRefreshPreview,
   onSelectElement,
   onToggleElement,
   onSetGoal,
@@ -36,6 +45,31 @@ export default function InspectionPage({
   disabled = false,
 }: InspectionPageProps) {
   const isBusy = status !== 'idle'
+  const inspectionId = inspection?.inspection_id ?? null
+
+  useEffect(() => {
+    if (!inspectionId || !canRefreshPreview || isBusy || disabled) {
+      return
+    }
+
+    let stopped = false
+    let timer: ReturnType<typeof setTimeout>
+
+    async function updatePreview() {
+      if (document.visibilityState === 'visible') {
+        await onRefreshPreview()
+      }
+      if (!stopped) {
+        timer = setTimeout(updatePreview, 2_000)
+      }
+    }
+
+    timer = setTimeout(updatePreview, 2_000)
+    return () => {
+      stopped = true
+      clearTimeout(timer)
+    }
+  }, [inspectionId, canRefreshPreview, isBusy, disabled, onRefreshPreview])
 
   return (
     <section
@@ -65,25 +99,29 @@ export default function InspectionPage({
             <div className="panel-actions">
               <button
                 className="button button-secondary button-small"
-                disabled={!inspection || isBusy || disabled}
-                title={!inspection ? 'Inspect a page first' : undefined}
-                onClick={() => {
-                  if (inspection) {
-                    void onInspect(inspection.url)
-                  }
-                }}
+                disabled={!canRefreshPreview || isBusy || isRefreshingPreview || disabled}
+                aria-busy={isRefreshingPreview}
+                title={!canRefreshPreview ? 'Inspect the page to open its browser view' : undefined}
+                onClick={() => void onRefreshPreview()}
               >
-                <Icon name="refresh" size={18} />
+                {isRefreshingPreview
+                  ? <span className="loading-spinner" aria-hidden="true" />
+                  : <Icon name="refresh" size={18} />}
                 <span>Refresh</span>
               </button>
             </div>
           </div>
+
+          {previewError && <p className="preview-error" role="alert">{previewError}</p>}
 
           <PagePreview
             key={inspection?.inspection_id ?? 'not-inspected'}
             inspection={inspection}
             selectedElementIds={selectedElementIds}
             isLoading={isBusy}
+            canRefreshPreview={canRefreshPreview}
+            isRefreshingPreview={isRefreshingPreview}
+            onScrollPreview={onRefreshPreview}
             disabled={disabled}
             onToggleElement={onToggleElement}
           />

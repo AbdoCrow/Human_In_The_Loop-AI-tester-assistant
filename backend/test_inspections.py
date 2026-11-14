@@ -49,7 +49,7 @@ class InspectionApiTests(unittest.TestCase):
             "/inspections",
             {"session_id": self.session_id, "url": PAGE_URL},
         )
-        self.assertEqual(status, 201)
+        self.assertEqual(status, 201, inspection)
         return inspection
 
     def get_session(self):
@@ -152,6 +152,9 @@ class InspectionApiTests(unittest.TestCase):
         self.assertEqual(len(session["inspections"]), 1)
         self.assertTrue(session["inspections"][0] == original)
 
+        recovered = self.inspect_page()
+        self.assertTrue(self.get_session()["inspections"] == [recovered, original])
+
     def test_frontend_origin_can_send_json_inspection_requests(self):
         frontend_url = urlsplit(PAGE_URL)
         origin = f"{frontend_url.scheme}://{frontend_url.netloc}"
@@ -169,6 +172,57 @@ class InspectionApiTests(unittest.TestCase):
             self.assertEqual(response.status, 200)
             self.assertEqual(response.headers["Access-Control-Allow-Origin"], origin)
             self.assertIn("POST", response.headers["Access-Control-Allow-Methods"])
+
+    def test_scroll_and_refresh_replace_the_current_capture_without_extra_history(self):
+        original = self.inspect_page()
+        endpoint = f"/inspections/{original['inspection_id']}/preview"
+        status, scrolled = request_api(
+            "POST", endpoint,
+            {"session_id": self.session_id, "scroll_delta_y": 240},
+        )
+
+        self.assertEqual(status, 200)
+        self.assertEqual(scrolled["inspection_id"], original["inspection_id"])
+        self.assertGreater(scrolled["preview"]["scroll_y"], original["preview"]["scroll_y"])
+        self.assertGreaterEqual(scrolled["preview"]["page_height"], scrolled["preview"]["viewport_height"])
+        self.assertEqual(
+            {element["locator"]: element["element_id"] for element in original["elements"]},
+            {element["locator"]: element["element_id"] for element in scrolled["elements"]},
+        )
+
+        status, refreshed = request_api("POST", endpoint, {"session_id": self.session_id})
+        self.assertEqual(status, 200)
+        self.assertEqual(refreshed["preview"]["scroll_y"], scrolled["preview"]["scroll_y"])
+        self.assertTrue(self.get_session()["inspections"] == [refreshed])
+
+    def test_preview_requests_require_the_owning_session_and_open_inspection(self):
+        original = self.inspect_page()
+        endpoint = f"/inspections/{original['inspection_id']}/preview"
+        status, other_session = request_api("POST", "/sessions")
+        self.assertEqual(status, 201)
+        status, error = request_api("POST", endpoint, {"session_id": other_session["session_id"]})
+        self.assertEqual(status, 404)
+        self.assertEqual(error["detail"], "Inspection not found in this session.")
+
+        status, error = request_api("POST", endpoint, {"session_id": uuid4().hex})
+        self.assertEqual(status, 404)
+        self.assertEqual(error["detail"], "Session not found.")
+
+        current = self.inspect_page()
+        status, error = request_api("POST", endpoint, {"session_id": self.session_id})
+        self.assertEqual(status, 409)
+        self.assertIn("no longer open", error["detail"])
+        self.assertTrue(self.get_session()["inspections"] == [current, original])
+
+    def test_invalid_scroll_is_rejected_without_replacing_the_capture(self):
+        original = self.inspect_page()
+        status, error = request_api(
+            "POST", f"/inspections/{original['inspection_id']}/preview",
+            {"session_id": self.session_id, "scroll_delta_y": "not-a-number"},
+        )
+        self.assertEqual(status, 422)
+        self.assertTrue(error["detail"])
+        self.assertTrue(self.get_session()["inspections"] == [original])
 
 
 @unittest.skipUnless(PAGE_URL, "INSPECTION_TEST_URL must point to a running frontend.")

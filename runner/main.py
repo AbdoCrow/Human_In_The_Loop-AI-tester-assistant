@@ -1,8 +1,13 @@
 import asyncio
 
-from playwright.async_api import Browser, Page, Playwright, async_playwright
+from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
+from playwright.async_api import Error as PlaywrightError
 
-from runner.inspection import inspect_page, validate_url
+from runner.inspection import capture_preview, discover_elements, inspect_page, validate_url
+
+
+class PreviewUnavailableError(RuntimeError):
+    pass
 
 
 class InspectionRunner:
@@ -10,7 +15,10 @@ class InspectionRunner:
         self.page = page
         self._playwright: Playwright | None = None
         self._browser: Browser | None = None
+        self._context: BrowserContext | None = None
         self._inspection_lock = asyncio.Lock()
+        self._active_inspection_id: str | None = None
+        self._element_ids: dict[str, str] = {}
 
     async def _get_page(self) -> Page:
         if self.page is not None and not self.page.is_closed():
@@ -22,17 +30,73 @@ class InspectionRunner:
         if self._browser is None or not self._browser.is_connected():
             self._browser = await self._playwright.chromium.launch(headless=False)
 
-        self.page = await self._browser.new_page()
+        if self._context is None or self._context not in self._browser.contexts:
+            self._context = await self._browser.new_context()
+
+        self.page = await self._context.new_page()
         self.page.set_default_timeout(5_000)
         return self.page
 
-    async def inspect(self, url: str) -> dict[str, object]:
+    async def inspect(
+        self,
+        url: str,
+        inspection_id: str | None = None,
+    ) -> dict[str, object]:
         inspected_url = validate_url(url)
 
         # One page is shared, so inspections must not navigate it during capture.
         async with self._inspection_lock:
+            self._active_inspection_id = None
             page = await self._get_page()
-            return await inspect_page(page, inspected_url)
+            element_ids = {}
+            try:
+                result = await inspect_page(page, inspected_url, element_ids)
+            except PlaywrightError:
+                # An error-page navigation can still be pending. Replace only our tab,
+                # retaining the Chromium context and leaving borrowed pages open.
+                if self._browser is not None:
+                    self.page = None
+                    try:
+                        await page.close()
+                    except PlaywrightError:
+                        pass
+                raise
+
+            self._element_ids = element_ids
+            self._active_inspection_id = inspection_id
+            return result
+
+    async def refresh_preview(
+        self,
+        inspection_id: str,
+        scroll_delta_x: float = 0,
+        scroll_delta_y: float = 0,
+    ) -> dict[str, object]:
+        async with self._inspection_lock:
+            if (
+                self.page is None
+                or self.page.is_closed()
+                or self._active_inspection_id != inspection_id
+            ):
+                raise PreviewUnavailableError(
+                    "This inspection is no longer open in Chromium. Inspect the URL again."
+                )
+
+            page = self.page
+
+            if scroll_delta_x or scroll_delta_y:
+                await page.evaluate(
+                    """({x, y}) => window.scrollBy({
+                        left: x, top: y, behavior: 'instant'
+                    })""",
+                    {"x": scroll_delta_x, "y": scroll_delta_y},
+                )
+
+            element_ids = self._element_ids.copy()
+            discovered_elements = await discover_elements(page, element_ids)
+            result = await capture_preview(page, discovered_elements)
+            self._element_ids = element_ids
+            return result
 
     async def close(self) -> None:
         async with self._inspection_lock:
@@ -45,4 +109,7 @@ class InspectionRunner:
 
                 self.page = None
                 self._browser = None
+                self._context = None
                 self._playwright = None
+                self._active_inspection_id = None
+                self._element_ids.clear()

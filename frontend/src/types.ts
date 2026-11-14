@@ -9,6 +9,10 @@ export interface InspectionPreview {
   image_base64: string
   viewport_width: number
   viewport_height: number
+  scroll_x: number
+  scroll_y: number
+  page_width: number
+  page_height: number
 }
 
 export type InspectedElement = Record<string, unknown> & {

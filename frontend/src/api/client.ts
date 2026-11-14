@@ -262,7 +262,13 @@ function readPreview(value: unknown): InspectionPreview | null {
     typeof value.viewport_width !== 'number' ||
     !Number.isInteger(value.viewport_width) || value.viewport_width <= 0 ||
     typeof value.viewport_height !== 'number' ||
-    !Number.isInteger(value.viewport_height) || value.viewport_height <= 0
+    !Number.isInteger(value.viewport_height) || value.viewport_height <= 0 ||
+    !isFiniteNumber(value.scroll_x) ||
+    !isFiniteNumber(value.scroll_y) ||
+    typeof value.page_width !== 'number' ||
+    !Number.isInteger(value.page_width) || value.page_width <= 0 ||
+    typeof value.page_height !== 'number' ||
+    !Number.isInteger(value.page_height) || value.page_height <= 0
   ) {
     throw new ApiError('The API returned an invalid page preview.')
   }
@@ -271,6 +277,10 @@ function readPreview(value: unknown): InspectionPreview | null {
     image_base64: value.image_base64,
     viewport_width: value.viewport_width,
     viewport_height: value.viewport_height,
+    scroll_x: value.scroll_x,
+    scroll_y: value.scroll_y,
+    page_width: value.page_width,
+    page_height: value.page_height,
   }
 }
 
@@ -330,6 +340,31 @@ export async function inspectPage(
   })
 
   return readInspection(response)
+}
+
+export async function refreshInspectionPreview(
+  sessionId: string,
+  inspectionId: string,
+  scrollDeltaX = 0,
+  scrollDeltaY = 0,
+  signal?: AbortSignal,
+): Promise<Inspection> {
+  const response = await requestJson(`/inspections/${encodeURIComponent(inspectionId)}/preview`, {
+    method: 'POST',
+    body: {
+      session_id: sessionId,
+      scroll_delta_x: scrollDeltaX,
+      scroll_delta_y: scrollDeltaY,
+    },
+    signal,
+  })
+  const inspection = readInspection(response)
+
+  if (inspection.inspection_id !== inspectionId || !inspection.preview) {
+    throw new ApiError('The API returned an incomplete or mismatched preview.')
+  }
+
+  return inspection
 }
 
 export async function getSession(

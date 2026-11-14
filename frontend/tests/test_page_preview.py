@@ -43,11 +43,8 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
     async def asyncTearDown(self):
         await self.browser.close()
 
-    async def inspect_from_ui(self, url=FRONTEND_URL, refresh=False):
-        if not refresh:
-            await self.page.get_by_label("Page URL", exact=True).fill(url)
-
-        button_name = "Refresh" if refresh else "Inspect page"
+    async def inspect_from_ui(self, url=FRONTEND_URL):
+        await self.page.get_by_label("Page URL", exact=True).fill(url)
 
         async with self.page.expect_response(
             lambda response: response.request.method == "POST"
@@ -55,7 +52,7 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
             timeout=60_000,
         ) as pending:
             await self.page.get_by_role("main").get_by_role(
-                "button", name=button_name, exact=True,
+                "button", name="Inspect page", exact=True,
             ).click()
 
         response = await pending.value
@@ -222,7 +219,7 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
         for selected in self.visible_elements(first)[:2]:
             await self.dropdown.select_option(selected["element_id"])
 
-        second, second_session_id = await self.inspect_from_ui(refresh=True)
+        second, second_session_id = await self.inspect_from_ui()
 
         self.assertEqual(session_id, second_session_id)
         self.assertNotEqual(first["inspection_id"], second["inspection_id"])
@@ -282,6 +279,89 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
         await expect(self.dropdown).to_have_value(second["element_id"])
         await expect(self.highlight(first)).to_have_attribute("aria-pressed", "false")
         await expect(self.highlight(second)).to_have_attribute("aria-pressed", "true")
+
+    async def test_scroll_controls_and_wheel_update_the_real_preview(self):
+        inspection, session_id = await self.inspect_from_ui()
+        first, second = self.visible_elements(inspection)[:2]
+        await self.dropdown.select_option(first["element_id"])
+        await self.dropdown.select_option(second["element_id"])
+        endpoint = f"/inspections/{inspection['inspection_id']}/preview"
+
+        async with self.page.expect_response(
+            lambda response: urlsplit(response.url).path == endpoint
+            and response.request.post_data_json["scroll_delta_y"] > 0,
+        ) as pending:
+            await self.page.get_by_role("button", name="Scroll down", exact=True).click()
+        response = await pending.value
+        self.assertEqual(response.status, 200)
+        scrolled = await response.json()
+        self.assertGreater(scrolled["preview"]["scroll_y"], inspection["preview"]["scroll_y"])
+        await expect(self.page.get_by_role("button", name="Scroll up", exact=True)).to_be_enabled()
+        await expect(self.dropdown).to_have_value(second["element_id"])
+
+        async with self.page.expect_response(
+            lambda response: urlsplit(response.url).path == endpoint
+            and response.request.post_data_json["scroll_delta_y"] == 0,
+        ) as pending:
+            await self.page.get_by_role("button", name="Refresh", exact=True).click()
+        refreshed = await (await pending.value).json()
+        self.assertEqual(refreshed["inspection_id"], inspection["inspection_id"])
+        self.assertEqual(refreshed["preview"]["scroll_y"], scrolled["preview"]["scroll_y"])
+
+        await self.image.hover()
+        workspace_scroll = await self.page.evaluate("window.scrollY")
+        async with self.page.expect_response(
+            lambda response: urlsplit(response.url).path == endpoint
+            and response.request.post_data_json["scroll_delta_y"] < 0,
+        ) as pending:
+            await self.page.mouse.wheel(0, -240)
+        wheeled = await (await pending.value).json()
+        self.assertLess(wheeled["preview"]["scroll_y"], scrolled["preview"]["scroll_y"])
+        self.assertEqual(await self.page.evaluate("window.scrollY"), workspace_scroll)
+        await expect(self.dropdown).to_have_value(second["element_id"])
+        await expect(
+            self.page.get_by_role("list", name="Selected elements").get_by_role("listitem"),
+        ).to_have_count(2)
+        session_response = await self.page.request.get(f"{FRONTEND_URL}/sessions/{session_id}")
+        self.assertEqual(len((await session_response.json())["inspections"]), 1)
+
+    async def test_automatic_updates_capture_changes_to_the_open_page(self):
+        inspection, session_id = await self.inspect_from_ui()
+        first, second = self.visible_elements(inspection)[:2]
+        await self.dropdown.select_option(first["element_id"])
+        await self.dropdown.select_option(second["element_id"])
+        search = self.page.get_by_role("searchbox", name="Search observed elements")
+        await search.fill(second["locator"])
+        await self.dropdown.focus()
+        endpoint = f"/inspections/{inspection['inspection_id']}/preview"
+
+        # Move the real Chromium page outside the UI, then wait for its automatic capture.
+        changed_response = await self.page.request.post(
+            f"{FRONTEND_URL}{endpoint}",
+            data={"session_id": session_id, "scroll_delta_y": 120},
+        )
+        self.assertEqual(changed_response.status, 200)
+        changed = await changed_response.json()
+        self.assertGreater(changed["preview"]["scroll_y"], inspection["preview"]["scroll_y"])
+        async with self.page.expect_response(
+            lambda response: urlsplit(response.url).path == endpoint
+            and response.request.post_data_json["scroll_delta_y"] == 0,
+        ) as pending:
+            response = await pending.value
+        self.assertEqual(response.status, 200)
+        updated = await response.json()
+        self.assertEqual(updated["preview"]["scroll_y"], changed["preview"]["scroll_y"])
+        await self.page.wait_for_function(
+            "expected => document.querySelector('.preview-image')?.src.endsWith(expected)",
+            arg=updated["preview"]["image_base64"],
+        )
+        await expect(self.dropdown).to_be_focused()
+        await expect(self.dropdown).to_have_value(second["element_id"])
+        await expect(search).to_have_value(second["locator"])
+        await expect(
+            self.page.get_by_role("list", name="Selected elements").get_by_role("listitem"),
+        ).to_have_count(2)
+        await self.assert_locator_details(second)
 
     async def test_assistant_request_contains_the_preview_selection(self):
         inspection, session_id = await self.inspect_from_ui()
