@@ -46,6 +46,7 @@ export function useInspectionWorkspace() {
   const [selectionByInspection, setSelectionByInspection] = useState(
     () => new Map<string, string[]>(),
   )
+  const [detailElementId, setDetailElementId] = useState<string | null>(null)
   const [url, setUrl] = useState('')
   const [status, setStatus] = useState<InspectionRequestStatus>('idle')
   const [error, setError] = useState<string | null>(null)
@@ -57,7 +58,10 @@ export function useInspectionWorkspace() {
   const selectedElementIds = activeInspectionId
     ? selectionByInspection.get(activeInspectionId) ?? []
     : []
-  const selectedElementId = selectedElementIds[0] ?? null
+  // Viewing locator details must not replace the other selected elements.
+  const selectedElementId = detailElementId && selectedElementIds.includes(detailElementId)
+    ? detailElementId
+    : selectedElementIds[selectedElementIds.length - 1] ?? null
   const isBusy = status !== 'idle'
 
   function applySession(snapshot: SessionSnapshot) {
@@ -103,10 +107,11 @@ export function useInspectionWorkspace() {
           return id !== null && savedSelection.has(id) && elementIdCounts.get(id) === 1
         })
 
-      restoredSelections.set(inspection.inspection_id, selectedIds.slice(0, 1))
+      restoredSelections.set(inspection.inspection_id, selectedIds)
     }
 
     setSelectionByInspection(restoredSelections)
+    setDetailElementId(null)
   }
 
   function handleRequestError(requestError: unknown, wasLoadingSession = false) {
@@ -220,6 +225,7 @@ export function useInspectionWorkspace() {
         ...previous.filter((item) => item.inspection_id !== inspection.inspection_id),
       ])
       setActiveInspectionId(inspection.inspection_id)
+      setDetailElementId(null)
       setSelectionByInspection((previous) => {
         const nextSelections = new Map(previous)
         nextSelections.set(inspection.inspection_id, [])
@@ -247,6 +253,7 @@ export function useInspectionWorkspace() {
 
     if (inspection) {
       setActiveInspectionId(inspection.inspection_id)
+      setDetailElementId(null)
       setUrl(inspection.url)
     }
   }
@@ -262,13 +269,36 @@ export function useInspectionWorkspace() {
 
     setSelectionByInspection((previous) => {
       const nextSelections = new Map(previous)
-      nextSelections.set(activeInspection.inspection_id, elementId ? [elementId] : [])
+      const selectedIds = previous.get(activeInspection.inspection_id) ?? []
+      let nextIds = selectedIds
+
+      if (!elementId) {
+        nextIds = []
+      } else if (!selectedIds.includes(elementId)) {
+        nextIds = [...selectedIds, elementId]
+      }
+
+      nextSelections.set(activeInspection.inspection_id, nextIds)
       return nextSelections
     })
+    setDetailElementId(elementId)
   }
 
   function toggleElement(elementId: string) {
-    selectElement(selectedElementId === elementId ? null : elementId)
+    if (isBusy || !activeInspection || !findElementById(activeInspection.elements, elementId)) {
+      return
+    }
+
+    setSelectionByInspection((previous) => {
+      const nextSelections = new Map(previous)
+      const selectedIds = previous.get(activeInspection.inspection_id) ?? []
+      const nextIds = selectedIds.includes(elementId)
+        ? selectedIds.filter((id) => id !== elementId)
+        : [...selectedIds, elementId]
+      nextSelections.set(activeInspection.inspection_id, nextIds)
+      return nextSelections
+    })
+    setDetailElementId(elementId)
   }
 
   return {

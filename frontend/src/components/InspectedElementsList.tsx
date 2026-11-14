@@ -11,9 +11,11 @@ import { Icon } from './Icon'
 
 interface InspectedElementsListProps {
   inspection: Inspection | null
+  selectedElementIds: string[]
   selectedElementId: string | null
   isLoading: boolean
   onSelectElement: (elementId: string | null) => void
+  onToggleElement: (elementId: string) => void
   disabled?: boolean
 }
 
@@ -31,19 +33,25 @@ function formatFieldValue(value: unknown): string {
 
 export function InspectedElementsList({
   inspection,
+  selectedElementIds,
   selectedElementId,
   isLoading,
   onSelectElement,
+  onToggleElement,
   disabled = false,
 }: InspectedElementsListProps) {
   const [search, setSearch] = useState('')
   const selectId = useId()
   const elements = inspection?.elements ?? []
   const selectedElement = findElementById(elements, selectedElementId)
+  const selectedElements = selectedElementIds.flatMap((id) => {
+    const element = findElementById(elements, id)
+    return element ? [{ id, label: getElementLabel(element) }] : []
+  })
   const searchTerm = search.trim().toLocaleLowerCase()
   const visibleElements = elements.filter((element) => {
-    const isSelected = selectedElementId !== null &&
-      getElementId(element) === selectedElementId
+    const id = getElementId(element)
+    const isSelected = id !== null && selectedElementIds.includes(id)
 
     return isSelected || JSON.stringify(element).toLocaleLowerCase().includes(searchTerm)
   })
@@ -68,7 +76,7 @@ export function InspectedElementsList({
           placeholder="Search by label, role, or element type"
           value={search}
           onChange={(event) => setSearch(event.target.value)}
-          disabled={!elements.length || isLoading}
+          disabled={!elements.length || isLoading || disabled}
         />
       </div>
 
@@ -80,7 +88,7 @@ export function InspectedElementsList({
           disabled={!elements.length || isLoading || disabled}
           onChange={(event) => onSelectElement(event.target.value || null)}
         >
-          <option value="">Select an element</option>
+          <option value="" disabled>Select an element</option>
           {visibleElements.map((element, index) => {
             const id = getElementId(element)
             const isSelectable = id !== null && findElementById(elements, id) !== null
@@ -117,6 +125,48 @@ export function InspectedElementsList({
             {searchTerm && visibleElements.length + ' of '}
             {elements.length} {elements.length === 1 ? 'element' : 'elements'}
           </p>
+
+          {selectedElements.length > 0 && (
+            <div className="inspection-selection">
+              <div className="inspection-selection-heading">
+                <h3>Selected elements</h3>
+                <button
+                  type="button"
+                  className="text-button"
+                  disabled={isLoading || disabled}
+                  onClick={() => onSelectElement(null)}
+                >
+                  Clear selection
+                </button>
+              </div>
+              <ul className="inspection-selected-elements" aria-label="Selected elements">
+                {selectedElements.map(({ id, label }) => (
+                  <li key={id}>
+                    <button
+                      type="button"
+                      className={`selected-element-details ${selectedElementId === id ? 'is-active' : ''}`}
+                      aria-label={`View ${id}: ${label}`}
+                      aria-pressed={selectedElementId === id}
+                      disabled={isLoading || disabled}
+                      onClick={() => onSelectElement(id)}
+                    >
+                      <span className="element-id">{id}</span>
+                      <span className="element-label">{label}</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="text-button selected-element-remove"
+                      aria-label={`Remove ${id}: ${label}`}
+                      disabled={isLoading || disabled}
+                      onClick={() => onToggleElement(id)}
+                    >
+                      Remove
+                    </button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
           {selectedElement ? (
             <section

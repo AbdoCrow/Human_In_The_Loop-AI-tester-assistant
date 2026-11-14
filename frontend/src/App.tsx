@@ -276,6 +276,7 @@ function App() {
               onUrlChange={setUrl}
               onInspect={inspectUrl}
               onSelectElement={selectElement}
+              onToggleElement={toggleElement}
               onSetGoal={() => navigateToPage('goal')}
               canSetGoal={canSetGoal}
               disabled={assistant.isSending}

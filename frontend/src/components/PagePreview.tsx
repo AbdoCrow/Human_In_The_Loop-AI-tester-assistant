@@ -11,18 +11,18 @@ import { Icon } from './Icon'
 
 interface PagePreviewProps {
   inspection: Inspection | null
-  selectedElementId: string | null
+  selectedElementIds: string[]
   isLoading: boolean
   disabled: boolean
-  onSelectElement: (elementId: string | null) => void
+  onToggleElement: (elementId: string) => void
 }
 
 export function PagePreview({
   inspection,
-  selectedElementId,
+  selectedElementIds,
   isLoading,
   disabled,
-  onSelectElement,
+  onToggleElement,
 }: PagePreviewProps) {
   const [imageStatus, setImageStatus] = useState<'loading' | 'loaded' | 'error'>('loading')
   const preview = inspection?.preview ?? null
@@ -80,7 +80,7 @@ export function PagePreview({
               key={id}
               type="button"
               value={id}
-              className={`preview-highlight ${selectedElementId === id ? 'is-selected' : ''}`}
+              className={`preview-highlight ${selectedElementIds.includes(id) ? 'is-selected' : ''}`}
               style={{
                 left: `${box.x / preview.viewport_width * 100}%`,
                 top: `${box.y / preview.viewport_height * 100}%`,
@@ -88,10 +88,10 @@ export function PagePreview({
                 height: `${box.height / preview.viewport_height * 100}%`,
               }}
               aria-label={`Select ${id}: ${label}`}
-              aria-pressed={selectedElementId === id}
+              aria-pressed={selectedElementIds.includes(id)}
               title={`${id} · ${label}`}
               disabled={isLoading || disabled}
-              onClick={() => onSelectElement(id)}
+              onClick={() => onToggleElement(id)}
             >
               <span className="preview-element-id" aria-hidden="true">
                 {id}

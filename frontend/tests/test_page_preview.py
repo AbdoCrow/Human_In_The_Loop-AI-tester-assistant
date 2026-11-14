@@ -91,7 +91,7 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
         await expect(details).to_be_visible()
         await expect(details.get_by_text(element["locator"], exact=True)).to_be_visible()
 
-    async def test_box_dropdown_and_keyboard_share_one_selection(self):
+    async def test_box_dropdown_and_keyboard_share_multiple_selections(self):
         inspection, session_id = await self.inspect_from_ui()
         first, second = self.visible_elements(inspection)[:2]
 
@@ -102,20 +102,46 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
 
         await self.dropdown.select_option(second["element_id"])
         await expect(self.highlight(second)).to_have_attribute("aria-pressed", "true")
-        await expect(self.highlight(first)).to_have_attribute("aria-pressed", "false")
+        await expect(self.highlight(first)).to_have_attribute("aria-pressed", "true")
         await self.assert_locator_details(second)
+        selected_list = self.page.get_by_role("list", name="Selected elements", exact=True)
+        await expect(selected_list.get_by_role("listitem")).to_have_count(2)
+        await expect(self.page.locator(".selection-summary")).to_contain_text("2 elements selected")
 
         search = self.page.get_by_role("searchbox", name="Search observed elements")
         await search.fill(second["locator"])
-        await self.highlight(first).click()
+        await self.dropdown.select_option(first["element_id"])
         await expect(self.dropdown).to_have_value(first["element_id"])
+        await self.assert_locator_details(first)
+        await expect(selected_list.get_by_role("listitem")).to_have_count(2)
         await search.clear()
 
         await self.highlight(first).focus()
         await self.page.keyboard.press("Enter")
+        await expect(self.highlight(first)).to_have_attribute("aria-pressed", "false")
+        await expect(self.dropdown).to_have_value(second["element_id"])
+        await expect(selected_list.get_by_role("listitem")).to_have_count(1)
+        await self.page.keyboard.press("Space")
         await expect(self.dropdown).to_have_value(first["element_id"])
-        await self.highlight(first).click()
+        await expect(self.highlight(first)).to_have_attribute("aria-pressed", "true")
+        await self.highlight(second).click()
         await expect(self.dropdown).to_have_value(first["element_id"])
+        await expect(self.highlight(second)).to_have_attribute("aria-pressed", "false")
+
+        await self.page.get_by_role(
+            "button", name=f"Remove {first['element_id']}: {first['label']}", exact=True,
+        ).click()
+        await expect(self.dropdown).to_have_value("")
+        await expect(selected_list).to_have_count(0)
+        await self.dropdown.select_option(first["element_id"])
+        await self.dropdown.select_option(second["element_id"])
+        await self.dropdown.select_option(first["element_id"])
+        await expect(selected_list.get_by_role("listitem")).to_have_count(2)
+        await self.page.get_by_role(
+            "button", name=f"View {second['element_id']}: {second['label']}", exact=True,
+        ).click()
+        await self.assert_locator_details(second)
+        await expect(selected_list.get_by_role("listitem")).to_have_count(2)
 
         self.assertEqual(len(self.page.frames), 1)
         self.assertEqual(
@@ -125,7 +151,8 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
         session_response = await self.page.request.get(f"{FRONTEND_URL}/sessions/{session_id}")
         self.assertEqual(len((await session_response.json())["inspections"]), 1)
 
-        await self.dropdown.select_option("")
+        await self.page.get_by_role("button", name="Clear selection", exact=True).click()
+        await expect(self.dropdown).to_have_value("")
         self.assertEqual(await self.page.locator('.preview-highlight[aria-pressed="true"]').count(), 0)
         await expect(self.page.get_by_role("region", name="Locator details")).to_have_count(0)
 
@@ -148,6 +175,9 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(await self.highlight(element).count(), 0)
 
         await expect(self.page.get_by_text("Outside the captured viewport.", exact=True)).to_be_visible()
+        await expect(
+            self.page.get_by_role("list", name="Selected elements").get_by_role("listitem"),
+        ).to_have_count(2)
 
     async def test_resizing_keeps_boxes_aligned_with_the_real_image(self):
         inspection, _ = await self.inspect_from_ui()
@@ -189,8 +219,8 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_new_inspection_replaces_data_and_resets_selection(self):
         first, session_id = await self.inspect_from_ui()
-        selected = self.visible_elements(first)[0]
-        await self.dropdown.select_option(selected["element_id"])
+        for selected in self.visible_elements(first)[:2]:
+            await self.dropdown.select_option(selected["element_id"])
 
         second, second_session_id = await self.inspect_from_ui(refresh=True)
 
@@ -203,11 +233,13 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
             len(second["elements"]) + 1,
         )
         await expect(self.page.get_by_role("region", name="Locator details")).to_have_count(0)
+        await expect(self.page.get_by_role("list", name="Selected elements")).to_have_count(0)
 
     async def test_failed_inspection_keeps_the_previous_preview_and_selection(self):
         inspection, _ = await self.inspect_from_ui()
-        selected = self.visible_elements(inspection)[0]
-        await self.dropdown.select_option(selected["element_id"])
+        selected_elements = self.visible_elements(inspection)[:2]
+        for selected in selected_elements:
+            await self.dropdown.select_option(selected["element_id"])
         original_image = await self.image.get_attribute("src")
 
         await self.page.get_by_label("Page URL", exact=True).fill("http://127.0.0.1:0/")
@@ -225,14 +257,39 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
         await expect(self.page.get_by_role("alert")).to_contain_text(detail)
         self.assertTrue(await self.image.get_attribute("src") == original_image)
         await expect(self.dropdown).to_have_value(selected["element_id"])
-        await expect(self.highlight(selected)).to_have_attribute("aria-pressed", "true")
+        for selected in selected_elements:
+            await expect(self.highlight(selected)).to_have_attribute("aria-pressed", "true")
+        await expect(
+            self.page.get_by_role("list", name="Selected elements").get_by_role("listitem"),
+        ).to_have_count(2)
+
+    async def test_goal_removal_keeps_the_other_selection(self):
+        inspection, _ = await self.inspect_from_ui()
+        first, second = self.visible_elements(inspection)[:2]
+        await self.highlight(first).click()
+        await self.dropdown.select_option(second["element_id"])
+        await self.page.get_by_role("button", name="Set testing goal", exact=True).click()
+        goal_selection = self.page.get_by_role("region", name="Selected elements", exact=True)
+        await expect(goal_selection.get_by_role("checkbox")).to_have_count(2)
+        first_row = goal_selection.get_by_role("listitem").filter(
+            has=self.page.get_by_text(first["element_id"], exact=True),
+        )
+        await first_row.get_by_role("checkbox").click()
+        await expect(goal_selection.get_by_role("checkbox")).to_have_count(1)
+        await expect(goal_selection.get_by_text(second["element_id"], exact=True)).to_be_visible()
+
+        await self.page.get_by_role("button", name="Back to inspection", exact=True).click()
+        await expect(self.dropdown).to_have_value(second["element_id"])
+        await expect(self.highlight(first)).to_have_attribute("aria-pressed", "false")
+        await expect(self.highlight(second)).to_have_attribute("aria-pressed", "true")
 
     async def test_assistant_request_contains_the_preview_selection(self):
         inspection, session_id = await self.inspect_from_ui()
-        selected = self.visible_elements(inspection)[0]
-        await self.highlight(selected).click()
+        first, second = self.visible_elements(inspection)[:2]
+        await self.highlight(first).click()
+        await self.dropdown.select_option(second["element_id"])
         await self.page.get_by_role("button", name="Set testing goal", exact=True).click()
-        goal = f"Inspect the selected element: {selected['label']}"
+        goal = f"Inspect the selected elements: {first['label']} and {second['label']}"
         await self.page.get_by_label("Testing goal", exact=True).fill(goal)
 
         async with self.page.expect_request(
@@ -243,7 +300,7 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
         payload = (await pending.value).post_data_json
         self.assertEqual(payload["session_id"], session_id)
         self.assertEqual(payload["inspection_id"], inspection["inspection_id"])
-        self.assertEqual(payload["selected_element_ids"], [selected["element_id"]])
+        self.assertEqual(payload["selected_element_ids"], [first["element_id"], second["element_id"]])
         self.assertEqual(payload["message"], goal)
         await expect(self.page.locator(".assistant-error")).to_be_visible()
         self.assertEqual(await self.page.locator(".message-assistant, .assistant-usage").count(), 0)

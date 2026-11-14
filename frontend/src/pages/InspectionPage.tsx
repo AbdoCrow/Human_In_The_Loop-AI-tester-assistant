@@ -15,6 +15,7 @@ interface InspectionPageProps {
   onUrlChange: (value: string) => void
   onInspect: (url: string) => Promise<void>
   onSelectElement: (elementId: string | null) => void
+  onToggleElement: (elementId: string) => void
   onSetGoal: () => void
   canSetGoal: boolean
   disabled?: boolean
@@ -29,6 +30,7 @@ export default function InspectionPage({
   onUrlChange,
   onInspect,
   onSelectElement,
+  onToggleElement,
   onSetGoal,
   canSetGoal,
   disabled = false,
@@ -80,10 +82,10 @@ export default function InspectionPage({
           <PagePreview
             key={inspection?.inspection_id ?? 'not-inspected'}
             inspection={inspection}
-            selectedElementId={selectedElementId}
+            selectedElementIds={selectedElementIds}
             isLoading={isBusy}
             disabled={disabled}
-            onSelectElement={onSelectElement}
+            onToggleElement={onToggleElement}
           />
         </section>
 
@@ -97,9 +99,11 @@ export default function InspectionPage({
           <InspectedElementsList
             key={inspection?.inspection_id ?? 'not-inspected'}
             inspection={inspection}
+            selectedElementIds={selectedElementIds}
             selectedElementId={selectedElementId}
             isLoading={isBusy}
             onSelectElement={onSelectElement}
+            onToggleElement={onToggleElement}
             disabled={disabled}
           />
           {inspection && !isBusy && (
