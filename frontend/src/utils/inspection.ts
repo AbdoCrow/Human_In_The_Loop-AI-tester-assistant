@@ -1,4 +1,4 @@
-import type { InspectedElement } from '../types'
+import type { BoundingBox, InspectedElement, InspectionPreview } from '../types'
 
 export function getElementId(element: InspectedElement): string | null {
   for (const field of ['element_id', 'id']) {
@@ -24,6 +24,40 @@ export function getElementLabel(element: InspectedElement): string {
   }
 
   return getElementId(element) ?? 'Unlabeled element'
+}
+
+export function findElementById(
+  elements: InspectedElement[],
+  elementId: string | null,
+): InspectedElement | null {
+  if (!elementId) {
+    return null
+  }
+
+  const matches = elements.filter((element) => getElementId(element) === elementId)
+  return matches.length === 1 ? matches[0] : null
+}
+
+export function getVisibleBox(
+  element: InspectedElement,
+  preview: InspectionPreview | null,
+): BoundingBox | null {
+  const box = element.bounding_box
+
+  if (!box || !preview) {
+    return null
+  }
+
+  const left = Math.max(0, box.x)
+  const top = Math.max(0, box.y)
+  const right = Math.min(preview.viewport_width, box.x + box.width)
+  const bottom = Math.min(preview.viewport_height, box.y + box.height)
+
+  if (right <= left || bottom <= top) {
+    return null
+  }
+
+  return { x: left, y: top, width: right - left, height: bottom - top }
 }
 
 export function formatInspectionTime(value: string): string {

@@ -3,8 +3,10 @@ import type {
   AssistantReply,
   AssistantRequest,
   AssistantUsage,
+  BoundingBox,
   CreatedSession,
   Inspection,
+  InspectionPreview,
   SessionSnapshot,
 } from '../types'
 
@@ -30,6 +32,10 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function isNonemptyString(value: unknown): value is string {
   return typeof value === 'string' && value.trim().length > 0
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value)
 }
 
 function readOptionalText(value: unknown, field: string): string | null {
@@ -222,6 +228,52 @@ async function requestJson(
   }
 }
 
+function readBoundingBox(value: unknown): BoundingBox | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+
+  if (
+    !isRecord(value) ||
+    !isFiniteNumber(value.x) ||
+    !isFiniteNumber(value.y) ||
+    !isFiniteNumber(value.width) || value.width < 0 ||
+    !isFiniteNumber(value.height) || value.height < 0
+  ) {
+    throw new ApiError('The API returned an invalid element position.')
+  }
+
+  return {
+    x: value.x,
+    y: value.y,
+    width: value.width,
+    height: value.height,
+  }
+}
+
+function readPreview(value: unknown): InspectionPreview | null {
+  if (value === undefined || value === null) {
+    return null
+  }
+
+  if (
+    !isRecord(value) ||
+    !isNonemptyString(value.image_base64) ||
+    typeof value.viewport_width !== 'number' ||
+    !Number.isInteger(value.viewport_width) || value.viewport_width <= 0 ||
+    typeof value.viewport_height !== 'number' ||
+    !Number.isInteger(value.viewport_height) || value.viewport_height <= 0
+  ) {
+    throw new ApiError('The API returned an invalid page preview.')
+  }
+
+  return {
+    image_base64: value.image_base64,
+    viewport_width: value.viewport_width,
+    viewport_height: value.viewport_height,
+  }
+}
+
 function readInspection(value: unknown): Inspection {
   if (
     !isRecord(value) ||
@@ -248,7 +300,11 @@ function readInspection(value: unknown): Inspection {
     inspection_id: value.inspection_id,
     url: value.url,
     inspected_at: value.inspected_at,
-    elements: value.elements,
+    elements: value.elements.map((element) => ({
+      ...element,
+      bounding_box: readBoundingBox(element.bounding_box),
+    })),
+    preview: readPreview(value.preview),
   }
 }
 

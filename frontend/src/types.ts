@@ -1,10 +1,26 @@
-export type InspectedElement = Record<string, unknown>
+export interface BoundingBox {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export interface InspectionPreview {
+  image_base64: string
+  viewport_width: number
+  viewport_height: number
+}
+
+export type InspectedElement = Record<string, unknown> & {
+  bounding_box?: BoundingBox | null
+}
 
 export interface Inspection {
   inspection_id: string
   url: string
   inspected_at: string
   elements: InspectedElement[]
+  preview: InspectionPreview | null
 }
 
 export interface CreatedSession {

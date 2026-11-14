@@ -1,3 +1,5 @@
+import logging
+
 from fastapi import APIRouter, HTTPException, Request, status
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
@@ -9,6 +11,7 @@ from backend.app.schemas.inspection import InspectionRequest, InspectionResponse
 
 
 router = APIRouter()
+logger = logging.getLogger(__name__)
 
 
 @router.post(
@@ -31,9 +34,13 @@ async def create_inspection(
             detail="Page inspection timed out. Try again.",
         ) from error
     except PlaywrightError as error:
+        logger.exception("Browser inspection failed")
+        error_lines = str(error).strip().splitlines()
+        reason = error_lines[0] if error_lines else "No browser error details were returned."
+
         raise HTTPException(
             status_code=status.HTTP_502_BAD_GATEWAY,
-            detail="The browser could not load or capture the page.",
+            detail=f"Browser inspection failed: {reason}",
         ) from error
     except RuntimeError as error:
         raise HTTPException(

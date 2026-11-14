@@ -1,7 +1,7 @@
-import { EmptyState } from '../components/EmptyState'
 import { ElementSelection } from '../components/ElementSelection'
 import { Icon } from '../components/Icon'
 import { InspectedElementsList } from '../components/InspectedElementsList'
+import { PagePreview } from '../components/PagePreview'
 import { UrlInput } from '../components/UrlInput'
 import type { Inspection, InspectionRequestStatus } from '../types'
 import { formatInspectionTime } from '../utils/inspection'
@@ -10,10 +10,11 @@ interface InspectionPageProps {
   url: string
   inspection: Inspection | null
   selectedElementIds: string[]
+  selectedElementId: string | null
   status: InspectionRequestStatus
   onUrlChange: (value: string) => void
   onInspect: (url: string) => Promise<void>
-  onToggleElement: (elementId: string) => void
+  onSelectElement: (elementId: string | null) => void
   onSetGoal: () => void
   canSetGoal: boolean
   disabled?: boolean
@@ -23,10 +24,11 @@ export default function InspectionPage({
   url,
   inspection,
   selectedElementIds,
+  selectedElementId,
   status,
   onUrlChange,
   onInspect,
-  onToggleElement,
+  onSelectElement,
   onSetGoal,
   canSetGoal,
   disabled = false,
@@ -60,14 +62,6 @@ export default function InspectionPage({
             <h2 id="preview-title">Page preview</h2>
             <div className="panel-actions">
               <button
-                className="button button-tint button-small"
-                disabled
-                title="Selecting on a page requires a browser preview"
-              >
-                <Icon name="cursor" size={18} />
-                <span>Select on page</span>
-              </button>
-              <button
                 className="button button-secondary button-small"
                 disabled={!inspection || isBusy || disabled}
                 title={!inspection ? 'Inspect a page first' : undefined}
@@ -83,24 +77,14 @@ export default function InspectionPage({
             </div>
           </div>
 
-          <div className="browser-frame">
-            <div className="browser-toolbar">
-              <div className="browser-dots" aria-hidden="true">
-                <i />
-                <i />
-                <i />
-              </div>
-              <div className="browser-address">
-                <Icon name="globe" size={15} />
-                <span className="browser-source" title={inspection?.url}>
-                  {inspection?.url ?? 'No page loaded'}
-                </span>
-              </div>
-            </div>
-            <div className="browser-canvas">
-              <EmptyState icon="browser" title="No preview available" />
-            </div>
-          </div>
+          <PagePreview
+            key={inspection?.inspection_id ?? 'not-inspected'}
+            inspection={inspection}
+            selectedElementId={selectedElementId}
+            isLoading={isBusy}
+            disabled={disabled}
+            onSelectElement={onSelectElement}
+          />
         </section>
 
         <section
@@ -113,9 +97,9 @@ export default function InspectionPage({
           <InspectedElementsList
             key={inspection?.inspection_id ?? 'not-inspected'}
             inspection={inspection}
-            selectedElementIds={selectedElementIds}
+            selectedElementId={selectedElementId}
             isLoading={isBusy}
-            onToggleElement={onToggleElement}
+            onSelectElement={onSelectElement}
             disabled={disabled}
           />
           {inspection && !isBusy && (

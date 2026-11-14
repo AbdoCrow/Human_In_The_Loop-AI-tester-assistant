@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, createSession, getSession, inspectPage } from '../api/client'
 import type { Inspection, InspectionRequestStatus, SessionSnapshot } from '../types'
-import { getElementId } from '../utils/inspection'
+import { findElementById, getElementId } from '../utils/inspection'
 
 const sessionStorageKey = 'web-testing-assistant.session-id'
 
@@ -57,6 +57,7 @@ export function useInspectionWorkspace() {
   const selectedElementIds = activeInspectionId
     ? selectionByInspection.get(activeInspectionId) ?? []
     : []
+  const selectedElementId = selectedElementIds[0] ?? null
   const isBusy = status !== 'idle'
 
   function applySession(snapshot: SessionSnapshot) {
@@ -102,7 +103,7 @@ export function useInspectionWorkspace() {
           return id !== null && savedSelection.has(id) && elementIdCounts.get(id) === 1
         })
 
-      restoredSelections.set(inspection.inspection_id, selectedIds)
+      restoredSelections.set(inspection.inspection_id, selectedIds.slice(0, 1))
     }
 
     setSelectionByInspection(restoredSelections)
@@ -250,29 +251,24 @@ export function useInspectionWorkspace() {
     }
   }
 
-  function toggleElement(elementId: string) {
+  function selectElement(elementId: string | null) {
     if (isBusy || !activeInspection) {
       return
     }
 
-    const matchingElements = activeInspection.elements.filter(
-      (element) => getElementId(element) === elementId,
-    )
-
-    if (matchingElements.length !== 1) {
+    if (elementId && !findElementById(activeInspection.elements, elementId)) {
       return
     }
 
     setSelectionByInspection((previous) => {
-      const previousSelection = previous.get(activeInspection.inspection_id) ?? []
-      const nextSelection = previousSelection.includes(elementId)
-        ? previousSelection.filter((id) => id !== elementId)
-        : [...previousSelection, elementId]
-
       const nextSelections = new Map(previous)
-      nextSelections.set(activeInspection.inspection_id, nextSelection)
+      nextSelections.set(activeInspection.inspection_id, elementId ? [elementId] : [])
       return nextSelections
     })
+  }
+
+  function toggleElement(elementId: string) {
+    selectElement(selectedElementId === elementId ? null : elementId)
   }
 
   return {
@@ -281,6 +277,7 @@ export function useInspectionWorkspace() {
     savedSession,
     activeInspection,
     selectedElementIds,
+    selectedElementId,
     url,
     status,
     error,
@@ -289,6 +286,7 @@ export function useInspectionWorkspace() {
     setUrl,
     inspectUrl,
     selectInspection,
+    selectElement,
     toggleElement,
     loadSavedSession,
   }

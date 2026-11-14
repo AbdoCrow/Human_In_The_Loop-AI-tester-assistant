@@ -146,6 +146,7 @@ class InspectionApiTests(unittest.TestCase):
 
         self.assertEqual(status, 502)
         self.assertTrue(error["detail"])
+        self.assertIn("net::ERR_UNSAFE_PORT", error["detail"])
         session = self.get_session()
         self.assertEqual(session["inspection_id"], original["inspection_id"])
         self.assertEqual(len(session["inspections"]), 1)

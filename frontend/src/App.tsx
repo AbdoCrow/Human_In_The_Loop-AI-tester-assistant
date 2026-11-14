@@ -41,6 +41,7 @@ function App() {
     savedSession,
     activeInspection,
     selectedElementIds,
+    selectedElementId,
     url,
     status,
     error,
@@ -49,6 +50,7 @@ function App() {
     setUrl,
     inspectUrl,
     selectInspection,
+    selectElement,
     toggleElement,
     loadSavedSession,
   } = useInspectionWorkspace()
@@ -269,10 +271,11 @@ function App() {
               url={url}
               inspection={activeInspection}
               selectedElementIds={selectedElementIds}
+              selectedElementId={selectedElementId}
               status={status}
               onUrlChange={setUrl}
               onInspect={inspectUrl}
-              onToggleElement={toggleElement}
+              onSelectElement={selectElement}
               onSetGoal={() => navigateToPage('goal')}
               canSetGoal={canSetGoal}
               disabled={assistant.isSending}

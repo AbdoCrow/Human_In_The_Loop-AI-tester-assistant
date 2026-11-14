@@ -1,14 +1,19 @@
 import { useId, useState } from 'react'
 import type { Inspection } from '../types'
-import { getElementId, getElementLabel } from '../utils/inspection'
+import {
+  findElementById,
+  getElementId,
+  getElementLabel,
+  getVisibleBox,
+} from '../utils/inspection'
 import { EmptyState } from './EmptyState'
 import { Icon } from './Icon'
 
 interface InspectedElementsListProps {
   inspection: Inspection | null
-  selectedElementIds: string[]
+  selectedElementId: string | null
   isLoading: boolean
-  onToggleElement: (elementId: string) => void
+  onSelectElement: (elementId: string | null) => void
   disabled?: boolean
 }
 
@@ -26,29 +31,30 @@ function formatFieldValue(value: unknown): string {
 
 export function InspectedElementsList({
   inspection,
-  selectedElementIds,
+  selectedElementId,
   isLoading,
-  onToggleElement,
+  onSelectElement,
   disabled = false,
 }: InspectedElementsListProps) {
   const [search, setSearch] = useState('')
-  const [expandedIndex, setExpandedIndex] = useState<number | null>(null)
-  const listId = useId()
+  const selectId = useId()
   const elements = inspection?.elements ?? []
+  const selectedElement = findElementById(elements, selectedElementId)
   const searchTerm = search.trim().toLocaleLowerCase()
-  const visibleElements = elements
-    .map((element, index) => ({ element, index }))
-    .filter(({ element }) => {
-      return JSON.stringify(element).toLocaleLowerCase().includes(searchTerm)
-    })
+  const visibleElements = elements.filter((element) => {
+    const isSelected = selectedElementId !== null &&
+      getElementId(element) === selectedElementId
 
-  const elementIdCounts = new Map<string, number>()
+    return isSelected || JSON.stringify(element).toLocaleLowerCase().includes(searchTerm)
+  })
 
-  for (const element of elements) {
-    const id = getElementId(element)
+  let positionMessage: string | null = null
 
-    if (id) {
-      elementIdCounts.set(id, (elementIdCounts.get(id) ?? 0) + 1)
+  if (selectedElement && inspection?.preview) {
+    if (!selectedElement.bounding_box) {
+      positionMessage = 'No position available for this element.'
+    } else if (!getVisibleBox(selectedElement, inspection.preview)) {
+      positionMessage = 'Outside the captured viewport.'
     }
   }
 
@@ -64,6 +70,28 @@ export function InspectedElementsList({
           onChange={(event) => setSearch(event.target.value)}
           disabled={!elements.length || isLoading}
         />
+      </div>
+
+      <div className="element-picker">
+        <label htmlFor={selectId}>Element</label>
+        <select
+          id={selectId}
+          value={selectedElementId ?? ''}
+          disabled={!elements.length || isLoading || disabled}
+          onChange={(event) => onSelectElement(event.target.value || null)}
+        >
+          <option value="">Select an element</option>
+          {visibleElements.map((element, index) => {
+            const id = getElementId(element)
+            const isSelectable = id !== null && findElementById(elements, id) !== null
+
+            return (
+              <option key={index} value={id ?? ''} disabled={!isSelectable}>
+                {id}{id && ' · '}{getElementLabel(element)}
+              </option>
+            )
+          })}
+        </select>
       </div>
 
       {isLoading ? (
@@ -86,89 +114,41 @@ export function InspectedElementsList({
       ) : (
         <>
           <p className="elements-count" role="status">
-            {searchTerm && `${visibleElements.length} of `}
+            {searchTerm && visibleElements.length + ' of '}
             {elements.length} {elements.length === 1 ? 'element' : 'elements'}
           </p>
 
-          {visibleElements.length === 0 ? (
-            <div className="elements-empty">
-              <EmptyState icon="search" title="No matching elements" />
-            </div>
+          {selectedElement ? (
+            <section
+              className="element-details"
+              aria-labelledby="locator-details-title"
+            >
+              <h3 id="locator-details-title">Locator details</h3>
+              {positionMessage && (
+                <p className="element-position-status" role="status">
+                  {positionMessage}
+                </p>
+              )}
+              <dl>
+                {Object.entries(selectedElement)
+                  .filter(([field]) => field !== 'bounding_box')
+                  .map(([field, value]) => (
+                    <div className="element-detail" key={field}>
+                      <dt>{formatFieldName(field)}</dt>
+                      <dd>
+                        <code>{formatFieldValue(value)}</code>
+                      </dd>
+                    </div>
+                  ))}
+              </dl>
+            </section>
           ) : (
-            <ul className="elements-list">
-              {visibleElements.map(({ element, index }) => {
-                const elementId = getElementId(element)
-                const label = getElementLabel(element)
-                const isSelected =
-                  elementId !== null && selectedElementIds.includes(elementId)
-                const isExpanded = expandedIndex === index
-                const detailsId = `${listId}-details-${index}`
-                let selectionUnavailable: string | undefined
-
-                if (!elementId) {
-                  selectionUnavailable = 'No element ID returned'
-                } else if (elementIdCounts.get(elementId) !== 1) {
-                  selectionUnavailable = 'Duplicate element ID'
-                }
-
-                return (
-                  <li
-                    key={`${elementId ?? 'element'}-${index}`}
-                    className={`element-item ${isSelected ? 'is-selected' : ''}`}
-                  >
-                    <div className="element-row">
-                      <label className="element-choice" title={selectionUnavailable}>
-                        <input
-                          type="checkbox"
-                          checked={isSelected}
-                          disabled={disabled || Boolean(selectionUnavailable)}
-                          onChange={() => {
-                            if (elementId) {
-                              onToggleElement(elementId)
-                            }
-                          }}
-                        />
-                        <span className="element-label">{label}</span>
-                      </label>
-                      {elementId && <span className="element-id">{elementId}</span>}
-                      <button
-                        className="element-expand"
-                        aria-label={`${isExpanded ? 'Hide' : 'Show'} details for ${label}`}
-                        aria-expanded={isExpanded}
-                        aria-controls={detailsId}
-                        onClick={() => setExpandedIndex(isExpanded ? null : index)}
-                      >
-                        <Icon
-                          name="arrow-right"
-                          size={16}
-                          className={isExpanded ? 'is-expanded' : undefined}
-                        />
-                      </button>
-                    </div>
-
-                    <div
-                      id={detailsId}
-                      className="element-details"
-                      hidden={!isExpanded}
-                    >
-                      {selectionUnavailable && (
-                        <p className="element-unavailable">{selectionUnavailable}</p>
-                      )}
-                      <dl>
-                        {Object.entries(element).map(([field, value]) => (
-                          <div className="element-detail" key={field}>
-                            <dt>{formatFieldName(field)}</dt>
-                            <dd>
-                              <code>{formatFieldValue(value)}</code>
-                            </dd>
-                          </div>
-                        ))}
-                      </dl>
-                    </div>
-                  </li>
-                )
-              })}
-            </ul>
+            <div className="elements-empty">
+              <EmptyState
+                icon={visibleElements.length ? 'cursor' : 'search'}
+                title={visibleElements.length ? 'Select an element' : 'No matching elements'}
+              />
+            </div>
           )}
         </>
       )}
