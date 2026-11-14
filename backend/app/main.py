@@ -1,0 +1,37 @@
+import os
+from contextlib import asynccontextmanager
+
+from fastapi import FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from backend.app.routes.inspection import router as inspection_router
+from backend.app.routes.sessions import router as sessions_router
+from runner.main import InspectionRunner
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    app.state.inspection_runner = InspectionRunner()
+    app.state.sessions = {}
+
+    try:
+        yield
+    finally:
+        await app.state.inspection_runner.close()
+
+
+app = FastAPI(title="Web Testing Assistant", lifespan=lifespan)
+
+frontend_origins = os.environ.get(
+    "FRONTEND_ORIGINS",
+    "http://localhost:5173,http://127.0.0.1:5173",
+)
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=[origin.strip() for origin in frontend_origins.split(",") if origin.strip()],
+    allow_methods=["GET", "POST"],
+    allow_headers=["Content-Type"],
+)
+
+app.include_router(sessions_router)
+app.include_router(inspection_router)

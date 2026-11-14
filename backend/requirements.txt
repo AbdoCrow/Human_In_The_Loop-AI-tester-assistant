@@ -1,2 +1,4 @@
-fastapi
+fastapi>=0.100,<1
+pydantic>=2,<3
 uvicorn
+-r ../runner/requirements.txt
