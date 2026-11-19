@@ -8,6 +8,7 @@ from pathlib import Path
 
 from backend.app.schemas.inspection import InspectionResponse
 from backend.app.schemas.sessions import Session
+from backend.app.schemas.model_usage import ModelCallRecord, ModelUsage, ModelUsageSummary
 
 
 SCHEMA = """
@@ -40,6 +41,27 @@ CREATE TABLE IF NOT EXISTS assistant_messages (
 
 CREATE INDEX IF NOT EXISTS idx_messages_session
     ON assistant_messages(session_id, message_id);
+
+CREATE TABLE IF NOT EXISTS model_calls (
+    call_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    inspection_id TEXT,
+    element_ids TEXT NOT NULL DEFAULT '[]',
+    purpose TEXT,
+    created_at TEXT NOT NULL,
+    model TEXT NOT NULL,
+    provider TEXT,
+    setup TEXT,
+    prompt_tokens INTEGER,
+    completion_tokens INTEGER,
+    total_tokens INTEGER,
+    tokens_estimated INTEGER NOT NULL DEFAULT 0,
+    response_time_ms REAL NOT NULL,
+    reused INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_model_calls_session
+    ON model_calls(session_id, call_id);
 """
 
 
@@ -54,6 +76,15 @@ class InspectionNotFoundError(LookupError):
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
+def _usage_filter(session_id: str, inspection_id: str | None) -> tuple[str, list[str]]:
+    condition = "session_id = ?"
+    params = [session_id]
+
+    if inspection_id is not None:
+        condition += " AND inspection_id = ?"
+        params.append(inspection_id)
+
+    return condition, params
 
 class SessionRepository:
     """Saves and loads sessions, inspections, tester scope and messages in SQLite."""
@@ -258,3 +289,111 @@ class SessionRepository:
                 """,
                 (session_id, _now(), json.dumps(message)),
             )
+    def add_model_call(
+        self,
+        session_id: str,
+        usage: ModelUsage,
+        inspection_id: str | None = None,
+        element_ids: list[str] | None = None,
+        purpose: str | None = None,
+    ) -> int:
+        with self._transaction() as connection:
+            self._require_session(connection, session_id)
+            cursor = connection.execute(
+                """
+                INSERT INTO model_calls (
+                    session_id, inspection_id, element_ids, purpose, created_at,
+                    model, provider, setup, prompt_tokens, completion_tokens,
+                    total_tokens, tokens_estimated, response_time_ms, reused
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    session_id,
+                    inspection_id,
+                    json.dumps(element_ids or []),
+                    purpose,
+                    _now(),
+                    usage.model,
+                    usage.provider,
+                    usage.setup,
+                    usage.prompt_tokens,
+                    usage.completion_tokens,
+                    usage.total_tokens,
+                    int(usage.tokens_estimated),
+                    usage.response_time_ms,
+                    int(usage.reused),
+                ),
+            )
+            return cursor.lastrowid
+
+    def list_model_calls(
+        self,
+        session_id: str,
+        inspection_id: str | None = None,
+    ) -> list[ModelCallRecord]:
+        condition, params = _usage_filter(session_id, inspection_id)
+
+        with self._transaction() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT call_id, session_id, inspection_id, element_ids, purpose,
+                       created_at, model, provider, setup, prompt_tokens,
+                       completion_tokens, total_tokens, tokens_estimated,
+                       response_time_ms, reused
+                FROM model_calls WHERE {condition} ORDER BY call_id
+                """,
+                params,
+            ).fetchall()
+
+        return [
+            ModelCallRecord(
+                call_id=row[0],
+                session_id=row[1],
+                inspection_id=row[2],
+                element_ids=json.loads(row[3]),
+                purpose=row[4],
+                created_at=datetime.fromisoformat(row[5]),
+                model=row[6],
+                provider=row[7],
+                setup=row[8],
+                prompt_tokens=row[9],
+                completion_tokens=row[10],
+                total_tokens=row[11],
+                tokens_estimated=bool(row[12]),
+                response_time_ms=row[13],
+                reused=bool(row[14]),
+            )
+            for row in rows
+        ]
+
+    def get_usage_summary(
+        self,
+        session_id: str,
+        inspection_id: str | None = None,
+    ) -> ModelUsageSummary:
+        condition, params = _usage_filter(session_id, inspection_id)
+
+        with self._transaction() as connection:
+            row = connection.execute(
+                f"""
+                SELECT COUNT(*),
+                       COALESCE(SUM(reused), 0),
+                       SUM(CASE WHEN reused = 0 THEN total_tokens END),
+                       COALESCE(MAX(CASE WHEN reused = 0 THEN tokens_estimated END), 0),
+                       AVG(CASE WHEN reused = 0 THEN response_time_ms END)
+                FROM model_calls WHERE {condition}
+                """,
+                params,
+            ).fetchone()
+
+        call_count, reused_count, total_tokens, estimated, average_time = row
+
+        return ModelUsageSummary(
+            call_count=call_count,
+            fresh_call_count=call_count - reused_count,
+            reused_call_count=reused_count,
+            total_tokens=total_tokens,
+            tokens_estimated=bool(estimated),
+            average_response_time_ms=average_time,
+        )
