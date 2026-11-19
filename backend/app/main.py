@@ -5,6 +5,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from backend.app.routes.inspection import router as inspection_router
+from backend.app.routes.scope import router as scope_router
 from backend.app.routes.sessions import router as sessions_router
 from runner.main import InspectionRunner
 from backend.app.config import get_settings
@@ -38,3 +39,4 @@ app.add_middleware(
 
 app.include_router(sessions_router)
 app.include_router(inspection_router)
+app.include_router(scope_router)
