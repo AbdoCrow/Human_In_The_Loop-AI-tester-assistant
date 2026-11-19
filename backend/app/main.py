@@ -10,6 +10,7 @@ from backend.app.routes.sessions import router as sessions_router
 from runner.main import InspectionRunner
 from backend.app.config import get_settings
 from backend.app.persistence import SessionRepository
+from backend.app.routes.usage import router as usage_router
 
 
 @asynccontextmanager
@@ -40,3 +41,4 @@ app.add_middleware(
 app.include_router(sessions_router)
 app.include_router(inspection_router)
 app.include_router(scope_router)
+app.include_router(usage_router)

@@ -37,3 +37,9 @@ class ModelUsageSummary(BaseModel):
     total_tokens: int | None
     tokens_estimated: bool
     average_response_time_ms: float | None
+
+class UsageResponse(BaseModel):
+    """Per-call usage plus the summary the tester sees for a session or page."""
+
+    summary: ModelUsageSummary
+    calls: list[ModelCallRecord]
