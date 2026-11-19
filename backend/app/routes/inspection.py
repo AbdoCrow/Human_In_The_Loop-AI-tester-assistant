@@ -94,5 +94,5 @@ async def refresh_preview(
             payload.scroll_delta_y,
         )
 
-    request.app.state.repository.save_session(session)
+    request.app.state.repository.replace_inspection(payload.session_id, inspection)
     return inspection

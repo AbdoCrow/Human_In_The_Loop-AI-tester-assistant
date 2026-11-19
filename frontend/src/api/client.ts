@@ -430,3 +430,23 @@ export async function requestAssistantReply(
     usage: readAssistantUsage(response),
   }
 }
+
+export async function saveScope(
+  sessionId: string,
+  scope: {
+    inspection_id: string
+    selected_element_ids: string[]
+    testing_goal: string | null
+  },
+  signal?: AbortSignal,
+): Promise<void> {
+  const response = await requestJson(`/sessions/${encodeURIComponent(sessionId)}/scope`, {
+    method: 'POST',
+    body: scope,
+    signal,
+  })
+
+  if (!isRecord(response) || !isNonemptyString(response.inspection_id)) {
+    throw new ApiError('The API returned an incomplete scope.')
+  }
+}
