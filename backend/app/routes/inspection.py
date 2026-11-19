@@ -64,7 +64,11 @@ async def create_inspection(
     runner = request.app.state.inspection_runner
 
     with inspection_errors():
-        return await inspect_session_page(runner, session, payload.url)
+        inspection = await inspect_session_page(runner, session, payload.url)
+
+        # The session was updated in memory; write it to the database.
+        request.app.state.repository.save_session(session)
+        return inspection
 
 
 @router.post("/inspections/{inspection_id}/preview", response_model=InspectionResponse)
@@ -82,10 +86,13 @@ async def refresh_preview(
         )
 
     with inspection_errors():
-        return await refresh_session_preview(
+        inspection = await refresh_session_preview(
             request.app.state.inspection_runner,
             session,
             inspection_id,
             payload.scroll_delta_x,
             payload.scroll_delta_y,
         )
+
+    request.app.state.repository.save_session(session)
+    return inspection

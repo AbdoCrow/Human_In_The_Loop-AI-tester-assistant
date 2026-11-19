@@ -7,17 +7,20 @@ from fastapi.middleware.cors import CORSMiddleware
 from backend.app.routes.inspection import router as inspection_router
 from backend.app.routes.sessions import router as sessions_router
 from runner.main import InspectionRunner
+from backend.app.config import get_settings
+from backend.app.persistence import SessionRepository
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     app.state.inspection_runner = InspectionRunner()
-    app.state.sessions = {}
+    app.state.repository = SessionRepository(get_settings().database_path)
 
     try:
         yield
     finally:
         await app.state.inspection_runner.close()
+        app.state.repository.close()
 
 
 app = FastAPI(title="Web Testing Assistant", lifespan=lifespan)

@@ -144,6 +144,48 @@ class SessionRepository:
             assistant_messages=[json.loads(row[0]) for row in message_rows],
         )
 
+    def save_session(self, session: Session) -> None:
+        """Write a session's scope and inspections back to the database."""
+        with self._transaction() as connection:
+            self._require_session(connection, session.session_id)
+            connection.execute(
+                """
+                UPDATE sessions
+                SET active_inspection_id = ?, selected_element_ids = ?, testing_goal = ?
+                WHERE session_id = ?
+                """,
+                (
+                    session.inspection_id,
+                    json.dumps(session.selected_element_ids),
+                    session.testing_goal,
+                    session.session_id,
+                ),
+            )
+
+        # Session lists inspections newest first. Walking oldest first means
+        # a new capture gets the highest seq, so ordering stays correct.
+        for inspection in reversed(session.inspections):
+            connection.execute(
+                """
+                INSERT INTO inspections
+                    (inspection_id, session_id, url, inspected_at, data)
+                VALUES (?, ?, ?, ?, ?)
+                ON CONFLICT(inspection_id) DO UPDATE SET
+                    url = excluded.url,
+                    inspected_at = excluded.inspected_at,
+                    data = excluded.data
+                WHERE inspections.session_id = excluded.session_id
+                    AND inspections.data != excluded.data
+                """,
+                (
+                    inspection.inspection_id,
+                    session.session_id,
+                    inspection.url,
+                    inspection.inspected_at.isoformat(),
+                    inspection.model_dump_json(),
+                ),
+            )
+
     def add_inspection(self, session_id: str, inspection: InspectionResponse) -> None:
         with self._transaction() as connection:
             self._require_session(connection, session_id)
