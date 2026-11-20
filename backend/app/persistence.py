@@ -193,29 +193,28 @@ class SessionRepository:
                 ),
             )
 
-        # Session lists inspections newest first. Walking oldest first means
-        # a new capture gets the highest seq, so ordering stays correct.
-        for inspection in reversed(session.inspections):
-            connection.execute(
-                """
-                INSERT INTO inspections
-                    (inspection_id, session_id, url, inspected_at, data)
-                VALUES (?, ?, ?, ?, ?)
-                ON CONFLICT(inspection_id) DO UPDATE SET
-                    url = excluded.url,
-                    inspected_at = excluded.inspected_at,
-                    data = excluded.data
-                WHERE inspections.session_id = excluded.session_id
-                    AND inspections.data != excluded.data
-                """,
-                (
-                    inspection.inspection_id,
-                    session.session_id,
-                    inspection.url,
-                    inspection.inspected_at.isoformat(),
-                    inspection.model_dump_json(),
-                ),
-            )
+            # Insert oldest first so newer captures have higher sequence numbers.
+            for inspection in reversed(session.inspections):
+                connection.execute(
+                    """
+                    INSERT INTO inspections
+                        (inspection_id, session_id, url, inspected_at, data)
+                    VALUES (?, ?, ?, ?, ?)
+                    ON CONFLICT(inspection_id) DO UPDATE SET
+                        url = excluded.url,
+                        inspected_at = excluded.inspected_at,
+                        data = excluded.data
+                    WHERE inspections.session_id = excluded.session_id
+                        AND inspections.data != excluded.data
+                    """,
+                    (
+                        inspection.inspection_id,
+                        session.session_id,
+                        inspection.url,
+                        inspection.inspected_at.isoformat(),
+                        inspection.model_dump_json(),
+                    ),
+                )
 
     def add_inspection(self, session_id: str, inspection: InspectionResponse) -> None:
         with self._transaction() as connection:

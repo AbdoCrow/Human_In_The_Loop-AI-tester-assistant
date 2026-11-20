@@ -140,13 +140,20 @@ class SessionRepositoryTests(RepositoryTestCase):
         session.testing_goal = "Goal"
         self.repository.save_session(session)
 
+        # Reopen before another repository operation can commit a pending write.
+        self.reopen()
         session = self.repository.get_session("s1")
+        self.assertEqual([item.inspection_id for item in session.inspections], ["first"])
+        self.assertEqual(session.inspection_id, "first")
+        self.assertEqual(session.selected_element_ids, ["E1"])
+        self.assertEqual(session.testing_goal, "Goal")
         session.inspections.insert(0, make_inspection("second"))
         session.inspection_id = "second"
         session.selected_element_ids = []
         session.testing_goal = None
         self.repository.save_session(session)
 
+        self.reopen()
         saved = self.repository.get_session("s1")
 
         self.assertEqual([item.inspection_id for item in saved.inspections], ["second", "first"])
