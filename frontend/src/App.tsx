@@ -14,6 +14,7 @@ import { useAssistant } from './hooks/useAssistant'
 import InspectionPage from './pages/InspectionPage'
 import TestingGoalPage from './pages/TestingGoalPage'
 import { formatInspectionTime } from './utils/inspection'
+import { useScopeSync } from './hooks/useScopeSync'
 
 type Page = 'overview' | 'inspect' | 'goal' | 'history'
 
@@ -65,6 +66,14 @@ function App() {
     savedSession,
     isWorkspaceBusy,
   })
+  const scopeSync = useScopeSync({
+    sessionId,
+    inspection: activeInspection,
+    selectedElementIds,
+    goal: assistant.goal,
+    savedSession,
+    isEnabled: canRefreshPreview,
+  })
   const isBusy = isWorkspaceBusy || assistant.isSending
   const hasSession = sessionId !== null && !needsSessionReload
   const canSetGoal = hasSession && Boolean(activeInspection) &&
@@ -78,7 +87,7 @@ function App() {
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const closeButtonRef = useRef<HTMLButtonElement>(null)
 
-  let sessionLabel = 'No session connected'
+    let sessionLabel = 'No session connected'
 
   if (status === 'loading-session') {
     sessionLabel = 'Loading session…'
@@ -86,9 +95,13 @@ function App() {
     sessionLabel = 'Creating session…'
   } else if (assistant.isSending) {
     sessionLabel = 'Waiting for assistant…'
+  } else if (scopeSync.status === 'saving') {
+    sessionLabel = 'Saving scope…'
+  } else if (scopeSync.status === 'error') {
+    sessionLabel = 'Scope not saved'
   } else if (sessionId) {
     sessionLabel = needsSessionReload ? 'Session unavailable' : 'Session connected'
-  }
+  }{
 
   useEffect(() => {
     const mediaQuery = window.matchMedia(mobileMediaQuery)
@@ -417,5 +430,5 @@ function App() {
     </div>
   )
 }
-
+}
 export default App

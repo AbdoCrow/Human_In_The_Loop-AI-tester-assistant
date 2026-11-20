@@ -9,7 +9,7 @@ router = APIRouter()
 
 
 def require_session(request: Request, session_id: str) -> Session:
-    session = request.app.state.sessions.get(session_id)
+    session = request.app.state.repository.get_session(session_id)
 
     if session is None:
         raise HTTPException(
@@ -23,7 +23,7 @@ def require_session(request: Request, session_id: str) -> Session:
 @router.post("/sessions", response_model=CreatedSession, status_code=status.HTTP_201_CREATED)
 async def create_session(request: Request) -> CreatedSession:
     session_id = uuid4().hex
-    request.app.state.sessions[session_id] = Session(session_id=session_id)
+    request.app.state.repository.create_session(session_id)
     return CreatedSession(session_id=session_id)
 
 
