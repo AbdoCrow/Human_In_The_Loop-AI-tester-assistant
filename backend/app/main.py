@@ -1,6 +1,6 @@
 import os
 from contextlib import asynccontextmanager
-
+from backend.app.routes.assistant import router as assistant_router
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
@@ -42,3 +42,4 @@ app.include_router(sessions_router)
 app.include_router(inspection_router)
 app.include_router(scope_router)
 app.include_router(usage_router)
+app.include_router(assistant_router)

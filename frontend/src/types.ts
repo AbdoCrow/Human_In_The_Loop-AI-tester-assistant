@@ -53,19 +53,52 @@ export interface AssistantMessage {
   selected_element_ids: string[] | null
   needs_clarification: boolean | null
   usage: AssistantUsage | null
+  status?: AssistantReplyStatus
+  validation_errors?: string[]
 }
 
-export interface AssistantRequest {
-  session_id: string
+export type AssistantReplyStatus =
+  | 'CLARIFICATION_REQUIRED'
+  | 'TEST_CASES_READY'
+  | 'WORKFLOW_UPDATED'
+
+export interface TestCase {
+  test_id: string
+  title: string
+  type: 'Positive' | 'Negative' | 'Boundary'
+  priority: 'High' | 'Medium' | 'Low'
+  objective: string
+  element_ids: string[]
+  preconditions: string[]
+  test_data: string[]
+  steps: { action: string; expected_result: string }[]
+  final_expected_result: string
+}
+
+export type WorkflowStage = 'clarification' | 'case_review' | 'cases_approved' | 'cases_rejected'
+
+export interface AssistantWorkflow {
+  stage: WorkflowStage
+  revision: number
   inspection_id: string
-  selected_element_ids: string[]
-  message: string
+  cases: TestCase[]
+  approved_ids: string[]
+}
+
+export type ReviewAction = 'approve_cases'
+export interface AssistantAction {
+  action: 'design' | 'clarify' | ReviewAction
+  revision?: number
+  additional_requirements?: string
+  approved_cases?: TestCase[]
 }
 
 export interface AssistantReply {
-  reply: string
-  needs_clarification: boolean
+  status: AssistantReplyStatus
+  content: string
+  validation_errors: string[]
   usage: AssistantUsage
+  workflow: AssistantWorkflow | null
 }
 
 export type InspectionRequestStatus =

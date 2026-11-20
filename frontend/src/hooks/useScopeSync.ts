@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { saveScope } from '../api/client'
 import type { Inspection, SessionSnapshot } from '../types'
 
 const saveDelayMs = 500
-
-export type ScopeSyncStatus = 'idle' | 'saving' | 'error'
 
 interface UseScopeSyncOptions {
   sessionId: string | null
@@ -12,14 +10,7 @@ interface UseScopeSyncOptions {
   selectedElementIds: string[]
   goal: string
   savedSession: SessionSnapshot | null
-  // Scope is only saved for the inspection the browser runner currently shows.
   isEnabled: boolean
-}
-
-interface ScopeState {
-  inspectionId: string
-  selectedKey: string
-  goal: string
 }
 
 export function useScopeSync({
@@ -30,86 +21,74 @@ export function useScopeSync({
   savedSession,
   isEnabled,
 }: UseScopeSyncOptions) {
-  const [status, setStatus] = useState<ScopeSyncStatus>('idle')
-  // What the server is believed to hold, so unchanged scope is never re-sent.
-  const lastSaved = useRef<ScopeState | null>(null)
-
+  const [status, setStatus] = useState<'idle' | 'saving' | 'error'>('idle')
+  const lastSaved = useRef<string | null>(null)
+  const saveQueue = useRef<Promise<void>>(Promise.resolve())
   const inspectionId = inspection?.inspection_id ?? null
   const selectedKey = JSON.stringify(selectedElementIds)
   const trimmedGoal = goal.trim()
 
-  // After a session loads, the server's copy is the starting point.
   useEffect(() => {
-    if (!savedSession?.inspection_id) {
-      lastSaved.current = null
-      return
+    lastSaved.current = savedSession?.inspection_id
+      ? JSON.stringify([
+          sessionId,
+          savedSession.inspection_id,
+          JSON.stringify(savedSession.selected_element_ids),
+          (savedSession.testing_goal ?? '').trim(),
+        ])
+      : null
+  }, [sessionId, savedSession])
+
+  const saveCurrentScope = useCallback((signal?: AbortSignal): Promise<void> => {
+    if (!sessionId || !inspectionId) {
+      return Promise.resolve()
     }
 
-    lastSaved.current = {
-      inspectionId: savedSession.inspection_id,
-      selectedKey: JSON.stringify(savedSession.selected_element_ids),
-      goal: (savedSession.testing_goal ?? '').trim(),
-    }
-  }, [savedSession])
+    const scopeKey = JSON.stringify([sessionId, inspectionId, selectedKey, trimmedGoal])
 
-  useEffect(() => {
-    if (!isEnabled || !sessionId || !inspectionId) {
-      return
-    }
+    // Finish older writes before saving the scope the assistant will read.
+    const saving = saveQueue.current.then(async () => {
+      if (signal?.aborted || lastSaved.current === scopeKey) {
+        return
+      }
 
-    const current: ScopeState = { inspectionId, selectedKey, goal: trimmedGoal }
-    const previous = lastSaved.current
-
-    if (
-      previous &&
-      previous.inspectionId === current.inspectionId &&
-      previous.selectedKey === current.selectedKey &&
-      previous.goal === current.goal
-    ) {
-      setStatus('idle')
-      return
-    }
-
-    // The server already starts a new inspection with an empty scope.
-    if (selectedKey === '[]' && trimmedGoal === '' && previous?.inspectionId !== inspectionId) {
-      lastSaved.current = current
-      setStatus('idle')
-      return
-    }
-
-    let isStale = false
-    const timer = window.setTimeout(() => {
-      const previousSaved = lastSaved.current
-      lastSaved.current = current
-      setStatus('saving')
-
-      saveScope(sessionId, {
+      await saveScope(sessionId, {
         inspection_id: inspectionId,
         selected_element_ids: JSON.parse(selectedKey) as string[],
         testing_goal: trimmedGoal || null,
       })
-        .then(() => {
-          if (!isStale) {
-            setStatus('idle')
-          }
-        })
-        .catch(() => {
-          // Forget this attempt so the next change tries again.
-          if (lastSaved.current === current) {
-            lastSaved.current = previousSaved
-          }
+      lastSaved.current = scopeKey
+    })
+    saveQueue.current = saving.catch(() => {})
+    return saving
+  }, [sessionId, inspectionId, selectedKey, trimmedGoal])
 
-          if (!isStale) {
-            setStatus('error')
-          }
-        })
+  useEffect(() => {
+    setStatus('idle')
+    if (!isEnabled || !sessionId || !inspectionId) {
+      return
+    }
+
+    const controller = new AbortController()
+    const timer = window.setTimeout(async () => {
+      setStatus('saving')
+      try {
+        await saveCurrentScope(controller.signal)
+        if (!controller.signal.aborted) {
+          setStatus('idle')
+        }
+      } catch {
+        if (!controller.signal.aborted) {
+          setStatus('error')
+        }
+      }
     }, saveDelayMs)
 
     return () => {
-      isStale = true
+      controller.abort()
       window.clearTimeout(timer)
     }
-  }, [isEnabled, sessionId, inspectionId, selectedKey, trimmedGoal])
+  }, [isEnabled, sessionId, inspectionId, saveCurrentScope])
 
-  return { status }
+  return { status, saveCurrentScope }
 }

@@ -1,11 +1,11 @@
 const workflowSteps = ['Inspect', 'Design', 'Review code', 'Run', 'Maintain']
 
-export function WorkflowSteps() {
+export function WorkflowSteps({ currentStep }: { currentStep: number }) {
   return (
     <nav className="workflow" aria-label="Testing workflow">
       <ol>
         {workflowSteps.map((step, index) => {
-          const isCurrentStep = index === 0
+          const isCurrentStep = index === currentStep
 
           return (
             <li
@@ -15,7 +15,7 @@ export function WorkflowSteps() {
             >
               <span className="step-number">{index + 1}</span>
               <span className="step-name">{step}</span>
-              {!isCurrentStep && (
+              {index >= 2 && (
                 <span className="sr-only"> (unavailable)</span>
               )}
             </li>

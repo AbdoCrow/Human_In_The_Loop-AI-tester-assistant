@@ -62,6 +62,13 @@ CREATE TABLE IF NOT EXISTS model_calls (
 
 CREATE INDEX IF NOT EXISTS idx_model_calls_session
     ON model_calls(session_id, call_id);
+
+CREATE TABLE IF NOT EXISTS assistant_workflows (
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    inspection_id TEXT NOT NULL,
+    data TEXT NOT NULL,
+    PRIMARY KEY (session_id, inspection_id)
+);
 """
 
 
@@ -288,6 +295,26 @@ class SessionRepository:
                 """,
                 (session_id, _now(), json.dumps(message)),
             )
+
+    def get_workflow(self, session_id: str, inspection_id: str) -> dict | None:
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT data FROM assistant_workflows WHERE session_id = ? AND inspection_id = ?",
+                (session_id, inspection_id),
+            ).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def save_workflow(self, session_id: str, inspection_id: str, data: dict) -> None:
+        with self._transaction() as connection:
+            connection.execute(
+                """
+                INSERT INTO assistant_workflows (session_id, inspection_id, data)
+                VALUES (?, ?, ?)
+                ON CONFLICT(session_id, inspection_id) DO UPDATE SET data = excluded.data
+                """,
+                (session_id, inspection_id, json.dumps(data)),
+            )
+
     def add_model_call(
         self,
         session_id: str,

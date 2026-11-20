@@ -37,6 +37,7 @@ export function TestingGoalInput({
         onChange={(event) => onChange(event.target.value)}
         placeholder="Describe what should happen."
         rows={4}
+        maxLength={2000}
         disabled={isBusy}
         required
       />

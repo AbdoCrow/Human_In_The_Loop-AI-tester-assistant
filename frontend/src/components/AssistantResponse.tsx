@@ -6,6 +6,7 @@ import { Icon } from './Icon'
 interface AssistantResponseProps {
   messages: AssistantMessage[]
   isSending?: boolean
+  error?: string | null
 }
 
 const messageLabels: Record<AssistantMessage['role'], string> = {
@@ -17,6 +18,7 @@ const messageLabels: Record<AssistantMessage['role'], string> = {
 export function AssistantResponse({
   messages,
   isSending = false,
+  error,
 }: AssistantResponseProps) {
   const conversationRef = useRef<HTMLDivElement>(null)
   const latestReply = messages.slice().reverse().find(
@@ -36,7 +38,7 @@ export function AssistantResponse({
     if (conversation) {
       conversation.scrollTop = conversation.scrollHeight
     }
-  }, [messages.length, isSending])
+  }, [messages.length, isSending, error])
 
   return (
     <>
@@ -49,7 +51,7 @@ export function AssistantResponse({
         aria-relevant="additions text"
         tabIndex={0}
       >
-        {messages.length === 0 && !isSending && (
+        {messages.length === 0 && !isSending && !error && (
           <EmptyState
             icon="assistant"
             title="No assistant response yet"
@@ -71,8 +73,14 @@ export function AssistantResponse({
               {message.needs_clarification && <Icon name="info" size={18} />}
             </div>
             <p>{message.text}</p>
+            {Boolean(message.validation_errors?.length) && (
+              <ul className="assistant-validation-errors" aria-label="Validation errors">
+                {message.validation_errors?.map((error, index) => <li key={index}>{error}</li>)}
+              </ul>
+            )}
           </article>
         ))}
+        {error && <p className="assistant-error" role="alert">{error}</p>}
         {isSending && (
           <div className="assistant-waiting" role="status">
             <span className="loading-spinner" aria-hidden="true" />

@@ -56,6 +56,33 @@ class InspectionRunnerTests(unittest.IsolatedAsyncioTestCase):
         self.assertIs(self.runner.page.context.browser, first_browser)
         self.assert_preview_dimensions_match(result)
 
+    async def test_text_only_button_and_dynamic_dialog_are_reinspectable(self):
+        await self.runner.inspect(TEST_URL, "dialog")
+        page = self.runner.page
+        await page.set_content("""<!doctype html>
+            <button onclick="this.remove(); document.querySelector('dialog').showModal()">
+                Open preferences
+            </button>
+            <dialog><label>Display name <input></label><button>Save</button></dialog>
+        """)
+        await page.evaluate("sessionStorage.setItem('capture-session', 'preserved')")
+        first_view = await self.runner.refresh_preview("dialog")
+        trigger = next(item for item in first_view["elements"] if "Open preferences" in item["label"])
+        self.assertEqual(trigger["locator_strategy"], {
+            "kind": "role", "role": "button", "name": "Open preferences",
+        })
+        await page.get_by_role("button", name="Open preferences").click()
+        await page.get_by_role("textbox", name="Display name").fill("Do not capture this input")
+        second_view = await self.runner.refresh_preview("dialog")
+        field = next(item for item in second_view["elements"] if "Display name" in item["label"])
+        previous_trigger = next(item for item in second_view["elements"] if item["element_id"] == trigger["element_id"])
+        self.assertTrue(previous_trigger["observed_in_previous_view"])
+        self.assertIsNone(previous_trigger["bounding_box"])
+        self.assertIsNotNone(field["bounding_box"])
+        self.assertIsNotNone(field["locator_strategy"])
+        self.assertNotIn("Do not capture this input", field["label"])
+        self.assertEqual(await page.evaluate("sessionStorage.getItem('capture-session')"), "preserved")
+
     async def test_offscreen_and_missing_boxes_preserve_element_ids_and_scroll(self):
         await self.runner.inspect(TEST_URL)
         page = self.runner.page
@@ -203,7 +230,8 @@ class InspectionRunnerTests(unittest.IsolatedAsyncioTestCase):
         restored = await self.runner.refresh_preview("changing-view")
         self.assertEqual(
             original_ids,
-            {element["locator"]: element["element_id"] for element in restored["elements"]},
+            {element["locator"]: element["element_id"] for element in restored["elements"]
+             if not element.get("observed_in_previous_view")},
         )
 
 

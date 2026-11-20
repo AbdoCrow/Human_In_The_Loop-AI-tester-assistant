@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
-import { requestAssistantReply } from '../api/client'
-import type { AssistantMessage, Inspection, SessionSnapshot } from '../types'
+import { getAssistantWorkflow, requestAssistantReply } from '../api/client'
+import type { AssistantAction, AssistantMessage, AssistantWorkflow, Inspection, SessionSnapshot, TestCase } from '../types'
 import { getElementId } from '../utils/inspection'
+import { useScopeSync } from './useScopeSync'
 
 interface UseAssistantOptions {
   sessionId: string | null
@@ -9,9 +10,10 @@ interface UseAssistantOptions {
   selectedElementIds: string[]
   savedSession: SessionSnapshot | null
   isWorkspaceBusy: boolean
+  canSaveScopeAutomatically: boolean
 }
 
-type RequestKind = 'goal' | 'message'
+type RequestKind = AssistantAction['action']
 
 interface PendingRequest {
   inspectionId: string
@@ -29,12 +31,14 @@ export function useAssistant({
   selectedElementIds,
   savedSession,
   isWorkspaceBusy,
+  canSaveScopeAutomatically,
 }: UseAssistantOptions) {
   const [goals, setGoals] = useState(() => new Map<string, string>())
   const [draftMessages, setDraftMessages] = useState(() => new Map<string, string>())
   const [allMessages, setAllMessages] = useState<AssistantMessage[]>([])
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null)
   const [requestError, setRequestError] = useState<RequestError | null>(null)
+  const [workflow, setWorkflow] = useState<AssistantWorkflow | null>(null)
   const activeRequest = useRef<AbortController | null>(null)
 
   const inspectionId = inspection?.inspection_id ?? null
@@ -47,6 +51,15 @@ export function useAssistant({
     ? requestError.message
     : null
   const isSending = pendingRequest !== null
+  const visibleWorkflow = workflow?.inspection_id === inspectionId ? workflow : null
+  const scope = useScopeSync({
+    sessionId,
+    inspection,
+    selectedElementIds,
+    goal,
+    savedSession,
+    isEnabled: canSaveScopeAutomatically && !isWorkspaceBusy && !isSending,
+  })
 
   useEffect(() => {
     setGoals(new Map())
@@ -54,12 +67,35 @@ export function useAssistant({
     setAllMessages([])
     setRequestError(null)
     setPendingRequest(null)
+    setWorkflow(null)
 
     return () => {
       activeRequest.current?.abort()
       activeRequest.current = null
     }
   }, [sessionId])
+
+  useEffect(() => {
+    if (!sessionId || !inspectionId) {
+      return
+    }
+    const controller = new AbortController()
+    void getAssistantWorkflow(sessionId, inspectionId, controller.signal)
+      .then((stored) => {
+        if (!controller.signal.aborted && !activeRequest.current) {
+          setWorkflow(stored)
+        }
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted && !activeRequest.current) {
+          setRequestError({
+            inspectionId,
+            message: failure instanceof Error ? failure.message : 'Could not load the review.',
+          })
+        }
+      })
+    return () => controller.abort()
+  }, [sessionId, inspectionId])
 
   useEffect(() => {
     if (!savedSession || !sessionId) {
@@ -124,8 +160,8 @@ export function useAssistant({
     })
   }
 
-  async function submit(kind: RequestKind): Promise<void> {
-    const text = (kind === 'goal' ? goal : draftMessage).trim()
+  async function submit(kind: RequestKind, approvedCases?: TestCase[]): Promise<void> {
+    const text = (kind === 'clarify' ? draftMessage : goal).trim()
 
     if (
       !sessionId ||
@@ -159,17 +195,24 @@ export function useAssistant({
     setRequestError(null)
 
     try {
-      const response = await requestAssistantReply(
-        {
-          session_id: sessionId,
-          inspection_id: currentInspectionId,
-          selected_element_ids: selectedIds,
-          message: text,
-        },
-        controller.signal,
-      )
+      await scope.saveCurrentScope(controller.signal)
+      if (controller.signal.aborted) {
+        return
+      }
+
+      const response = await requestAssistantReply(sessionId, {
+        action: kind,
+        revision: visibleWorkflow?.revision,
+        additional_requirements: kind === 'clarify' ? text : undefined,
+        approved_cases: approvedCases,
+      }, controller.signal)
 
       if (controller.signal.aborted) {
+        return
+      }
+
+      setWorkflow(response.workflow)
+      if (kind !== 'design' && kind !== 'clarify') {
         return
       }
 
@@ -183,17 +226,19 @@ export function useAssistant({
       }
       const assistantMessage: AssistantMessage = {
         role: 'assistant',
-        text: response.reply,
+        text: response.content,
         inspection_id: currentInspectionId,
         selected_element_ids: selectedIds,
-        needs_clarification: response.needs_clarification,
+        needs_clarification: response.status === 'CLARIFICATION_REQUIRED',
         usage: response.usage,
+        status: response.status,
+        validation_errors: response.validation_errors,
       }
 
       // Failed submissions remain in the input instead of appearing as delivered.
       setAllMessages((previous) => [...previous, submittedMessage, assistantMessage])
 
-      if (kind === 'message') {
+      if (kind === 'clarify') {
         setDraftMessages((previous) => {
           const nextDrafts = new Map(previous)
           nextDrafts.set(currentInspectionId, '')
@@ -224,12 +269,15 @@ export function useAssistant({
     allMessages,
     error,
     isSending,
+    scopeStatus: scope.status,
+    workflow: visibleWorkflow,
+    workflowAction: submit,
     isSubmittingGoal:
       pendingRequest?.inspectionId === inspectionId &&
-      pendingRequest.kind === 'goal',
+      pendingRequest.kind === 'design',
     setGoal,
     setDraftMessage,
-    analyzeSelection: () => submit('goal'),
-    sendMessage: () => submit('message'),
+    analyzeSelection: () => submit('design'),
+    sendMessage: () => submit('clarify'),
   }
 }

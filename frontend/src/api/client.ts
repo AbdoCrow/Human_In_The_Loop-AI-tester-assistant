@@ -1,8 +1,9 @@
 import type {
+  AssistantAction,
   AssistantMessage,
   AssistantReply,
-  AssistantRequest,
   AssistantUsage,
+  AssistantWorkflow,
   BoundingBox,
   CreatedSession,
   Inspection,
@@ -12,11 +13,13 @@ import type {
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '')
 const requestTimeoutMs = 60_000
+const assistantTimeoutMs = 200_000
 
 interface RequestOptions {
   method?: 'GET' | 'POST'
   body?: Record<string, unknown>
   signal?: AbortSignal
+  timeoutMs?: number
 }
 
 export class ApiError extends Error {
@@ -87,11 +90,14 @@ function readOptionalElementIds(value: unknown): string[] | null {
 }
 
 function readAssistantUsage(value: Record<string, unknown>): AssistantUsage {
+  const milliseconds = readOptionalNumber(value.response_time_ms, 'response time')
+  const seconds = readOptionalNumber(value.response_time_seconds, 'response time')
+
   return {
     model: readOptionalText(value.model, 'model name'),
     total_tokens: readOptionalNumber(value.total_tokens, 'token count'),
     tokens_estimated: readOptionalBoolean(value.tokens_estimated, 'token estimate flag'),
-    response_time_ms: readOptionalNumber(value.response_time_ms, 'response time'),
+    response_time_ms: milliseconds ?? (seconds === null ? null : Math.round(seconds * 1000)),
   }
 }
 
@@ -143,6 +149,13 @@ function readErrorMessage(body: unknown, status: number): string {
       return body.detail
     }
 
+    if (isRecord(body.detail) && isNonemptyString(body.detail.message)) {
+      const affected = body.detail.affected_elements
+      return Array.isArray(affected) && affected.length && affected.every(isNonemptyString)
+        ? `${body.detail.message} Affected elements: ${affected.join(', ')}.`
+        : body.detail.message
+    }
+
     if (isNonemptyString(body.message)) {
       return body.message
     }
@@ -171,7 +184,7 @@ async function requestJson(
   const timeout = setTimeout(() => {
     timedOut = true
     controller.abort()
-  }, requestTimeoutMs)
+  }, options.timeoutMs ?? requestTimeoutMs)
 
   try {
     const headers: Record<string, string> = { Accept: 'application/json' }
@@ -402,33 +415,68 @@ export async function getSession(
 }
 
 export async function requestAssistantReply(
-  request: AssistantRequest,
+  sessionId: string,
+  action: AssistantAction,
   signal?: AbortSignal,
 ): Promise<AssistantReply> {
-  const response = await requestJson('/assistant', {
+  const path = `/sessions/${encodeURIComponent(sessionId)}/assistant`
+  const body = { ...action }
+
+  if (import.meta.env.DEV) {
+    console.log('POST', `${apiBaseUrl}${path}`, {
+      action: body.action,
+      revision: body.revision,
+      approved_case_ids: body.approved_cases?.map((test) => test.test_id),
+    })
+  }
+
+  const response = await requestJson(path, {
     method: 'POST',
-    body: {
-      session_id: request.session_id,
-      inspection_id: request.inspection_id,
-      selected_element_ids: request.selected_element_ids,
-      message: request.message,
-    },
+    body,
     signal,
+    timeoutMs: assistantTimeoutMs,
   })
 
   if (
     !isRecord(response) ||
-    !isNonemptyString(response.reply) ||
-    typeof response.needs_clarification !== 'boolean'
+    !isNonemptyString(response.content) ||
+    (response.status !== 'CLARIFICATION_REQUIRED' && response.status !== 'TEST_CASES_READY' &&
+      response.status !== 'WORKFLOW_UPDATED') ||
+    !Array.isArray(response.validation_errors) ||
+    !response.validation_errors.every(isNonemptyString)
   ) {
     throw new ApiError('The API returned an incomplete assistant reply.')
   }
 
   return {
-    reply: response.reply,
-    needs_clarification: response.needs_clarification,
+    status: response.status,
+    content: response.content,
+    validation_errors: response.validation_errors,
     usage: readAssistantUsage(response),
+    workflow: readWorkflow(response.workflow),
   }
+}
+
+function readWorkflow(value: unknown): AssistantWorkflow | null {
+  if (value === null) {
+    return null
+  }
+  if (!isRecord(value) || !isNonemptyString(value.stage) ||
+    !isFiniteNumber(value.revision) || !isNonemptyString(value.inspection_id) ||
+    !Array.isArray(value.cases) || !Array.isArray(value.approved_ids)) {
+    throw new ApiError('The API returned an invalid review state.')
+  }
+  return value as unknown as AssistantWorkflow
+}
+
+export async function getAssistantWorkflow(
+  sessionId: string,
+  inspectionId: string,
+  signal: AbortSignal,
+): Promise<AssistantWorkflow | null> {
+  const path = '/sessions/' + encodeURIComponent(sessionId) + '/assistant?inspection_id=' +
+    encodeURIComponent(inspectionId)
+  return readWorkflow(await requestJson(path, { signal }))
 }
 
 export async function saveScope(
@@ -440,7 +488,17 @@ export async function saveScope(
   },
   signal?: AbortSignal,
 ): Promise<void> {
-  const response = await requestJson(`/sessions/${encodeURIComponent(sessionId)}/scope`, {
+  const path = `/sessions/${encodeURIComponent(sessionId)}/scope`
+
+  if (import.meta.env.DEV) {
+    console.log('POST', `${apiBaseUrl}${path}`, {
+      inspection_id: scope.inspection_id,
+      selected_element_ids: scope.selected_element_ids,
+      testing_goal: scope.testing_goal ? '[redacted]' : null,
+    })
+  }
+
+  const response = await requestJson(path, {
     method: 'POST',
     body: scope,
     signal,

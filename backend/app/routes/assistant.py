@@ -1,0 +1,131 @@
+import asyncio
+import json
+from weakref import WeakValueDictionary
+
+from fastapi import APIRouter, HTTPException, Request
+
+from backend.app.model_adapter import ModelOutputError, OllamaError
+from backend.app.routes.sessions import require_session
+from backend.app.schemas.workflow import WorkflowRequest
+from backend.app.workflow import WorkflowConflict, assistant_graph
+
+
+router = APIRouter()
+session_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
+
+
+def public_workflow(workflow: dict) -> dict:
+    review = {key: workflow[key] for key in ("stage", "revision", "inspection_id", "cases", "approved_ids")}
+    if review["stage"] not in ("clarification", "case_review", "cases_approved", "cases_rejected"):
+        review["stage"] = "cases_approved" if review["approved_ids"] else "cases_rejected"
+    return review
+
+
+def selected_context(session, inspection) -> dict:
+    elements = {element.element_id: element for element in inspection.elements}
+    selected = []
+    unavailable = []
+    for element_id in session.selected_element_ids:
+        element = elements.get(element_id)
+        if not element:
+            unavailable.append(element_id)
+            continue
+        locator = getattr(element, "locator_strategy", None)
+        css = getattr(element, "reusable_locator", None)
+        if not locator and isinstance(css, str) and css.strip() and not css.startswith("<Locator "):
+            locator = {"kind": "css", "selector": css}
+        if not locator or element.match_count != 1:
+            unavailable.append(element.label)
+            continue
+        selected.append({
+            "element_id": element_id, "label": element.label, "role": element.role,
+            "locator": locator, "match_count": element.match_count,
+            "observed_in_previous_view": getattr(element, "observed_in_previous_view", False),
+        })
+    if unavailable:
+        raise HTTPException(422, detail={
+            "error": "INVALID_LOCATORS",
+            "message": "Reinspect the page or select elements with verified reusable locators.",
+            "affected_elements": unavailable,
+        })
+    return {
+        "inspection_id": inspection.inspection_id,
+        "url": inspection.url,
+        "testing_goal": session.testing_goal,
+        "elements": selected,
+        "scope_key": json.dumps([inspection.url, session.testing_goal, sorted(session.selected_element_ids)]),
+    }
+
+
+@router.get("/sessions/{session_id}/assistant")
+async def get_workflow(session_id: str, inspection_id: str, request: Request):
+    session = require_session(request, session_id)
+    if not any(item.inspection_id == inspection_id for item in session.inspections):
+        raise HTTPException(404, detail="Inspection not found in this session.")
+    stored = request.app.state.repository.get_workflow(session_id, inspection_id)
+    return public_workflow(stored) if stored else None
+
+
+@router.post("/sessions/{session_id}/assistant")
+async def update_workflow(session_id: str, payload: WorkflowRequest, request: Request):
+    lock = session_locks.setdefault(session_id, asyncio.Lock())
+    async with lock:
+        session = require_session(request, session_id)
+        inspection = next(
+            (item for item in session.inspections if item.inspection_id == session.inspection_id),
+            None,
+        )
+        if not inspection:
+            raise HTTPException(400, detail="Select an inspection first.")
+        if not session.selected_element_ids or not session.testing_goal:
+            if payload.action != "design":
+                raise HTTPException(409, detail="Set the testing goal and select elements first.")
+            return {
+                "status": "CLARIFICATION_REQUIRED", "workflow": None,
+                "content": ("Which page elements do you want to test?" if not session.selected_element_ids
+                            else "What functionality or behavior should be tested?"),
+                "validation_errors": [],
+            }
+        repository = request.app.state.repository
+        context = selected_context(session, inspection)
+        stored = repository.get_workflow(session_id, inspection.inspection_id) or {}
+        try:
+            result = await assistant_graph.ainvoke({
+                "action": payload, "session_id": session_id, "repository": repository,
+                "context": context, "workflow": stored,
+            })
+        except WorkflowConflict as error:
+            raise HTTPException(409, detail=str(error)) from error
+        except ModelOutputError as error:
+            raise HTTPException(502, detail=str(error)) from error
+        except OllamaError as error:
+            raise HTTPException(503, detail=str(error)) from error
+        except ValueError as error:
+            raise HTTPException(422, detail=str(error)) from error
+
+        workflow = result["workflow"]
+        workflow["revision"] = stored.get("revision", 0) + 1
+        workflow["inspection_id"] = inspection.inspection_id
+        repository.save_workflow(session_id, inspection.inspection_id, workflow)
+        stage = workflow["stage"]
+        usage = workflow.get("usage") or {}
+        if payload.action in ("design", "clarify"):
+            common = {"inspection_id": inspection.inspection_id,
+                      "selected_element_ids": session.selected_element_ids}
+            repository.add_message(session_id, {
+                **common, "role": "user", "text": payload.additional_requirements or session.testing_goal,
+            })
+            repository.add_message(session_id, {
+                **common, "role": "assistant", "text": workflow["content"],
+                "needs_clarification": stage == "clarification", "usage": usage,
+            })
+        status = {"clarification": "CLARIFICATION_REQUIRED", "case_review": "TEST_CASES_READY"}.get(
+            stage, "WORKFLOW_UPDATED",
+        )
+        return {
+            "status": status, "content": workflow["content"], "workflow": public_workflow(workflow),
+            "model": usage.get("model"), "input_tokens": usage.get("prompt_tokens"),
+            "output_tokens": usage.get("completion_tokens"), "total_tokens": usage.get("total_tokens"),
+            "response_time_seconds": usage["response_time_ms"] / 1000 if usage else None,
+            "validation_errors": [],
+        }

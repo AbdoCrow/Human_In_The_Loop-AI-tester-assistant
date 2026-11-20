@@ -3,7 +3,8 @@ import { AssistantResponse } from '../components/AssistantResponse'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { TestingGoalInput } from '../components/TestingGoalInput'
-import type { AssistantMessage, Inspection } from '../types'
+import { TestCaseReview } from '../components/TestCaseReview'
+import type { AssistantMessage, AssistantWorkflow, Inspection, ReviewAction, TestCase } from '../types'
 import { getElementId, getElementLabel } from '../utils/inspection'
 
 interface TestingGoalPageProps {
@@ -12,6 +13,7 @@ interface TestingGoalPageProps {
   goal: string
   draftMessage: string
   messages: AssistantMessage[]
+  workflow: AssistantWorkflow | null
   error: string | null
   isBusy: boolean
   isSending: boolean
@@ -21,6 +23,7 @@ interface TestingGoalPageProps {
   onDraftChange: (value: string) => void
   onAnalyze: () => Promise<void>
   onSend: () => Promise<void>
+  onReviewAction: (action: ReviewAction, cases?: TestCase[]) => Promise<void>
   onToggleElement: (elementId: string) => void
   onBack: () => void
 }
@@ -31,6 +34,7 @@ export default function TestingGoalPage({
   goal,
   draftMessage,
   messages,
+  workflow,
   error,
   isBusy,
   isSending,
@@ -40,6 +44,7 @@ export default function TestingGoalPage({
   onDraftChange,
   onAnalyze,
   onSend,
+  onReviewAction,
   onToggleElement,
   onBack,
 }: TestingGoalPageProps) {
@@ -54,9 +59,9 @@ export default function TestingGoalPage({
   })
   const hasRequestContext = hasSession && selectedElements.length > 0 && !isBusy
   const canAnalyze = hasRequestContext && goal.trim().length > 0
-  const hasAssistantReply = messages.some((message) => message.role === 'assistant')
+  const needsClarification = workflow?.stage === 'clarification'
   const canSend =
-    hasRequestContext && hasAssistantReply && draftMessage.trim().length > 0
+    hasRequestContext && needsClarification && draftMessage.trim().length > 0
 
   function handleReply(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -124,13 +129,9 @@ export default function TestingGoalPage({
             <h2 id="assistant-title">Assistant</h2>
           </div>
 
-          <AssistantResponse messages={messages} isSending={isSending} />
+          <AssistantResponse messages={messages} isSending={isSending} error={error} />
 
-          {error && (
-            <p className="assistant-error" role="alert">{error}</p>
-          )}
-
-          <form className="assistant-reply-form" onSubmit={handleReply}>
+          {needsClarification && <form className="assistant-reply-form" onSubmit={handleReply}>
             <label className="sr-only" htmlFor="assistant-reply">
               Reply to assistant
             </label>
@@ -140,7 +141,8 @@ export default function TestingGoalPage({
               onChange={(event) => onDraftChange(event.target.value)}
               placeholder="Reply to the assistant"
               rows={2}
-              disabled={isBusy || !hasAssistantReply}
+              maxLength={2000}
+              disabled={isBusy}
               required
             />
             <button
@@ -154,9 +156,14 @@ export default function TestingGoalPage({
               )}
               Send
             </button>
-          </form>
+          </form>}
         </section>
       </div>
+
+      {!!workflow?.cases.length && (
+        <TestCaseReview key={workflow.revision} workflow={workflow}
+          onAction={onReviewAction} onRegenerate={onAnalyze} disabled={!canAnalyze} />
+      )}
 
       <footer className="goal-footer">
         <button className="button button-secondary" onClick={onBack}>

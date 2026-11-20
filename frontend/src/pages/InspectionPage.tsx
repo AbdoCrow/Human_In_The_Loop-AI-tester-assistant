@@ -101,7 +101,7 @@ export default function InspectionPage({
                 className="button button-secondary button-small"
                 disabled={!canRefreshPreview || isBusy || isRefreshingPreview || disabled}
                 aria-busy={isRefreshingPreview}
-                title={!canRefreshPreview ? 'Inspect the page to open its browser view' : undefined}
+                title={canRefreshPreview ? 'Reinspect the current Chromium view' : 'Inspect the page to open its browser view'}
                 onClick={() => void onRefreshPreview()}
               >
                 {isRefreshingPreview

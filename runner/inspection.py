@@ -1,4 +1,5 @@
 import base64
+import json
 from dataclasses import dataclass
 from urllib.parse import urlsplit
 
@@ -55,6 +56,48 @@ def validate_url(url: str) -> str:
     return cleaned_url
 
 
+async def generate_reusable_locator(locator: Locator) -> str | None:
+  
+    return await locator.evaluate(
+        """element => {
+            const tag = element.localName;
+            const candidates = [];
+            const id = element.getAttribute('id');
+            if (id) candidates.push('#' + CSS.escape(id));
+
+            for (const attr of ['data-testid', 'data-test', 'data-qa',
+                                'name', 'aria-label', 'placeholder']) {
+                const value = element.getAttribute(attr);
+                if (value) {
+                    candidates.push(`${tag}[${attr}=${CSS.escape(value)}]`);
+                }
+            }
+
+            const type = element.getAttribute('type');
+            if (type) {
+                candidates.push(`${tag}[type=${CSS.escape(type)}]`);
+            }
+
+            if (tag === 'a') {
+                const href = element.getAttribute('href');
+                if (href) candidates.push(`a[href=${CSS.escape(href)}]`);
+            }
+
+            for (const selector of candidates) {
+                try {
+                    const matches = element.ownerDocument.querySelectorAll(selector);
+                    if (matches.length === 1 && matches[0] === element) {
+                        return selector;
+                    }
+                } catch (_) {
+                    // Ignore invalid candidates and check the next attribute.
+                }
+            }
+            return null;
+        }"""
+    )
+
+
 async def discover_elements(
     page: Page,
     element_ids: dict[str, str] | None = None,
@@ -68,8 +111,13 @@ async def discover_elements(
 
     for index in range(control_count):
         source = controls.nth(index)
-        locator, match_count = await generate_verified_locator(source)
-        aria_snapshot = await locator.aria_snapshot(timeout=5_000)
+        try:
+            locator, match_count = await generate_verified_locator(source)
+            aria_snapshot = await locator.aria_snapshot(timeout=1_000)
+            reusable_locator = await generate_reusable_locator(locator)
+        except (PlaywrightError, RuntimeError):
+            # A control can disappear while a dialog or menu is transitioning.
+            continue
         first_line = aria_snapshot.splitlines()[0] if aria_snapshot else ""
         description = first_line.strip().removeprefix("- ").removesuffix(":")
         label = description
@@ -81,6 +129,27 @@ async def discover_elements(
                 or str(locator)
             )
 
+        role, _, name = description.partition(" ")
+        role = role.rstrip(":")
+        accessible_name = None
+        if name.startswith('"'):
+            try:
+                accessible_name, _ = json.JSONDecoder().raw_decode(name)
+                # ARIA snapshots can also contain the current input value.
+                label = f"{role} {json.dumps(accessible_name, ensure_ascii=False)}"
+            except ValueError:
+                label = role
+        elif description:
+            label = role
+        strategy = {"kind": "css", "selector": reusable_locator} if reusable_locator else None
+        if not strategy and role and accessible_name:
+            try:
+                candidate = page.get_by_role(role, name=accessible_name, exact=True)
+                if await candidate.count() == 1 and await candidate.and_(locator).count() == 1:
+                    strategy = {"kind": "role", "role": role, "name": accessible_name}
+            except (ValueError, PlaywrightError):
+                pass
+
         locator_text = str(locator)
 
         # Retain IDs across captures, even when controls are added or removed.
@@ -90,8 +159,10 @@ async def discover_elements(
         record = {
             "element_id": element_ids[locator_text],
             "label": label,
-            "role": description.split(" ", 1)[0] if description else None,
+            "role": role or None,
             "locator": locator_text,
+            "reusable_locator": reusable_locator,
+            "locator_strategy": strategy,
             "match_count": match_count,
         }
         discovered_elements.append(DiscoveredElement(record, locator))

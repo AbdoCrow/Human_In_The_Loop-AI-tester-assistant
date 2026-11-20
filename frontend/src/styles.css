@@ -1334,6 +1334,88 @@ textarea:disabled {
   overflow-wrap: anywhere;
 }
 
+.assistant-validation-errors {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  color: #a23243;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.test-case-review {
+  display: grid;
+  gap: 16px;
+  margin-top: 18px;
+  padding: 16px;
+  min-width: 0;
+}
+
+.test-case {
+  display: grid;
+  justify-items: start;
+  gap: 8px;
+  min-width: 0;
+  padding: 14px;
+  border: 1px solid #dcd5e9;
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+}
+
+.test-case ul {
+  padding-left: 22px;
+}
+
+.test-case code {
+  white-space: pre-wrap;
+}
+
+.test-case-table, .test-case-edit {
+  width: 100%;
+  min-width: 0;
+}
+
+.test-case-table {
+  overflow-x: auto;
+}
+
+.test-case table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: left;
+}
+
+.test-case th, .test-case td {
+  padding: 8px;
+  border: 1px solid #dcd5e9;
+  vertical-align: top;
+}
+
+.test-case-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.test-case-edit fieldset, .test-case-edit-step {
+  display: grid;
+  gap: 8px;
+  min-width: 0;
+  padding: 8px;
+}
+
+.test-case-edit label {
+  display: grid;
+  gap: 6px;
+}
+
+.test-case-edit :is(input, select, textarea) {
+  width: 100%;
+  padding: 7px;
+  border: 1px solid #dcd5e9;
+  border-radius: 5px;
+  font: inherit;
+}
+
 .assistant-waiting {
   display: flex;
   align-items: center;
