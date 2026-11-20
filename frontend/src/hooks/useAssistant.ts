@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { requestAssistantReply } from '../api/client'
 import type { AssistantMessage, Inspection, SessionSnapshot } from '../types'
 import { getElementId } from '../utils/inspection'
+import { useScopeSync } from './useScopeSync'
 
 interface UseAssistantOptions {
   sessionId: string | null
@@ -9,6 +10,7 @@ interface UseAssistantOptions {
   selectedElementIds: string[]
   savedSession: SessionSnapshot | null
   isWorkspaceBusy: boolean
+  canSaveScopeAutomatically: boolean
 }
 
 type RequestKind = 'goal' | 'message'
@@ -23,12 +25,18 @@ interface RequestError {
   message: string
 }
 
+interface ClarificationContext {
+  previousRequirements: string | null
+  question: string | null
+}
+
 export function useAssistant({
   sessionId,
   inspection,
   selectedElementIds,
   savedSession,
   isWorkspaceBusy,
+  canSaveScopeAutomatically,
 }: UseAssistantOptions) {
   const [goals, setGoals] = useState(() => new Map<string, string>())
   const [draftMessages, setDraftMessages] = useState(() => new Map<string, string>())
@@ -36,6 +44,7 @@ export function useAssistant({
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null)
   const [requestError, setRequestError] = useState<RequestError | null>(null)
   const activeRequest = useRef<AbortController | null>(null)
+  const clarifications = useRef(new Map<string, ClarificationContext>())
 
   const inspectionId = inspection?.inspection_id ?? null
   const goal = inspectionId ? goals.get(inspectionId) ?? '' : ''
@@ -47,6 +56,14 @@ export function useAssistant({
     ? requestError.message
     : null
   const isSending = pendingRequest !== null
+  const scope = useScopeSync({
+    sessionId,
+    inspection,
+    selectedElementIds,
+    goal,
+    savedSession,
+    isEnabled: canSaveScopeAutomatically && !isWorkspaceBusy && !isSending,
+  })
 
   useEffect(() => {
     setGoals(new Map())
@@ -54,6 +71,7 @@ export function useAssistant({
     setAllMessages([])
     setRequestError(null)
     setPendingRequest(null)
+    clarifications.current.clear()
 
     return () => {
       activeRequest.current?.abort()
@@ -153,21 +171,35 @@ export function useAssistant({
       return
     }
 
+    const contextKey = JSON.stringify([currentInspectionId, selectedIds, goal.trim()])
+    const previousClarification = clarifications.current.get(contextKey)
+    const question = previousClarification?.question
+    // Each model call starts fresh, so a short answer needs the question it answers.
+    const clarificationText = question ? 'Question: ' + question + '\nTester answer: ' + text : text
+    const additionalRequirements = kind === 'message'
+      ? [previousClarification?.previousRequirements, clarificationText].filter(Boolean).join('\n\n')
+      : null
+
+    if (additionalRequirements && additionalRequirements.length > 2000) {
+      setRequestError({
+        inspectionId: currentInspectionId,
+        message: 'Clarification answers exceed 2,000 characters. Combine them in the testing goal and analyze again.',
+      })
+      return
+    }
+
     const controller = new AbortController()
     activeRequest.current = controller
     setPendingRequest({ inspectionId: currentInspectionId, kind })
     setRequestError(null)
 
     try {
-      const response = await requestAssistantReply(
-        {
-          session_id: sessionId,
-          inspection_id: currentInspectionId,
-          selected_element_ids: selectedIds,
-          message: text,
-        },
-        controller.signal,
-      )
+      await scope.saveCurrentScope(controller.signal)
+      if (controller.signal.aborted) {
+        return
+      }
+
+      const response = await requestAssistantReply(sessionId, additionalRequirements, controller.signal)
 
       if (controller.signal.aborted) {
         return
@@ -183,15 +215,22 @@ export function useAssistant({
       }
       const assistantMessage: AssistantMessage = {
         role: 'assistant',
-        text: response.reply,
+        text: response.content,
         inspection_id: currentInspectionId,
         selected_element_ids: selectedIds,
-        needs_clarification: response.needs_clarification,
+        needs_clarification: response.status === 'CLARIFICATION_REQUIRED',
         usage: response.usage,
+        status: response.status,
+        validation_errors: response.validation_errors,
       }
 
       // Failed submissions remain in the input instead of appearing as delivered.
       setAllMessages((previous) => [...previous, submittedMessage, assistantMessage])
+
+      clarifications.current.set(contextKey, {
+        previousRequirements: additionalRequirements,
+        question: assistantMessage.needs_clarification ? response.content : null,
+      })
 
       if (kind === 'message') {
         setDraftMessages((previous) => {
@@ -224,6 +263,7 @@ export function useAssistant({
     allMessages,
     error,
     isSending,
+    scopeStatus: scope.status,
     isSubmittingGoal:
       pendingRequest?.inspectionId === inspectionId &&
       pendingRequest.kind === 'goal',

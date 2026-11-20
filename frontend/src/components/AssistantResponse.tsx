@@ -67,10 +67,23 @@ export function AssistantResponse({
             }
           >
             <div className="message-heading">
-              <strong>{messageLabels[message.role]}</strong>
+              <strong>
+                {message.status === 'CODE_REVIEW_REQUIRED' ? 'Code review required'
+                  : message.status === 'CODE_GENERATED' ? 'Playwright draft'
+                    : messageLabels[message.role]}
+              </strong>
               {message.needs_clarification && <Icon name="info" size={18} />}
             </div>
-            <p>{message.text}</p>
+            {message.status === 'CODE_GENERATED' || message.status === 'CODE_REVIEW_REQUIRED' ? (
+              message.text && <pre className="assistant-code"><code>{message.text}</code></pre>
+            ) : (
+              <p>{message.text}</p>
+            )}
+            {Boolean(message.validation_errors?.length) && (
+              <ul className="assistant-validation-errors" aria-label="Validation errors">
+                {message.validation_errors?.map((error, index) => <li key={index}>{error}</li>)}
+              </ul>
+            )}
           </article>
         ))}
         {isSending && (

@@ -53,18 +53,16 @@ export interface AssistantMessage {
   selected_element_ids: string[] | null
   needs_clarification: boolean | null
   usage: AssistantUsage | null
+  status?: AssistantReplyStatus
+  validation_errors?: string[]
 }
 
-export interface AssistantRequest {
-  session_id: string
-  inspection_id: string
-  selected_element_ids: string[]
-  message: string
-}
+export type AssistantReplyStatus = 'CLARIFICATION_REQUIRED' | 'CODE_GENERATED' | 'CODE_REVIEW_REQUIRED'
 
 export interface AssistantReply {
-  reply: string
-  needs_clarification: boolean
+  status: AssistantReplyStatus
+  content: string
+  validation_errors: string[]
   usage: AssistantUsage
 }
 

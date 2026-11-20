@@ -140,6 +140,7 @@ export default function TestingGoalPage({
               onChange={(event) => onDraftChange(event.target.value)}
               placeholder="Reply to the assistant"
               rows={2}
+              maxLength={2000}
               disabled={isBusy || !hasAssistantReply}
               required
             />

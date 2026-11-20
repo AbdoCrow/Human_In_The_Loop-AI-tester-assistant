@@ -1334,6 +1334,25 @@ textarea:disabled {
   overflow-wrap: anywhere;
 }
 
+.assistant-code {
+  margin: 0;
+  padding: 10px;
+  overflow-x: auto;
+  border-radius: 6px;
+  background: #fff;
+  color: #231e36;
+  font-size: 12px;
+  line-height: 1.6;
+}
+
+.assistant-validation-errors {
+  margin: 10px 0 0;
+  padding-left: 20px;
+  color: #a23243;
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
 .assistant-waiting {
   display: flex;
   align-items: center;
