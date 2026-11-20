@@ -19,6 +19,7 @@ class InspectionRunner:
         self._inspection_lock = asyncio.Lock()
         self._active_inspection_id: str | None = None
         self._element_ids: dict[str, str] = {}
+        self._last_view: dict[str, object] | None = None
 
     async def _get_page(self) -> Page:
         if self.page is not None and not self.page.is_closed():
@@ -63,6 +64,7 @@ class InspectionRunner:
                 raise
 
             self._element_ids = element_ids
+            self._last_view = result
             self._active_inspection_id = inspection_id
             return result
 
@@ -95,6 +97,14 @@ class InspectionRunner:
             element_ids = self._element_ids.copy()
             discovered_elements = await discover_elements(page, element_ids)
             result = await capture_preview(page, discovered_elements)
+            if self._last_view and self._last_view["url"] == result["url"]:
+                seen = {item["element_id"] for item in result["elements"]}
+                result["elements"].extend(
+                    {**item, "bounding_box": None, "observed_in_previous_view": True}
+                    for item in self._last_view["elements"]
+                    if item["element_id"] not in seen and item.get("locator_strategy")
+                )
+            self._last_view = result
             self._element_ids = element_ids
             return result
 
@@ -113,3 +123,4 @@ class InspectionRunner:
                 self._playwright = None
                 self._active_inspection_id = None
                 self._element_ids.clear()
+                self._last_view = None

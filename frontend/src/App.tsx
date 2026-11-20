@@ -257,7 +257,7 @@ function App() {
         </header>
 
         <main id="main-content" tabIndex={-1}>
-          <WorkflowSteps />
+          <WorkflowSteps currentStep={currentPage === 'goal' ? 1 : 0} />
 
           {error && (
             <div className="request-error" role="alert">
@@ -303,6 +303,7 @@ function App() {
               goal={assistant.goal}
               draftMessage={assistant.draftMessage}
               messages={assistant.messages}
+              workflow={assistant.workflow}
               error={assistant.error}
               isBusy={isBusy}
               isSending={assistant.isSending}
@@ -312,6 +313,7 @@ function App() {
               onDraftChange={assistant.setDraftMessage}
               onAnalyze={assistant.analyzeSelection}
               onSend={assistant.sendMessage}
+              onReviewAction={assistant.workflowAction}
               onToggleElement={toggleElement}
               onBack={() => navigateToPage('inspect')}
             />

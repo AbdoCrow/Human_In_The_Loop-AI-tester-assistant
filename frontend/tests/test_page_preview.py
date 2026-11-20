@@ -365,7 +365,7 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_assistant_saves_current_scope_and_displays_locator_errors(self):
         inspection, session_id = await self.inspect_from_ui()
-        selected = next(element for element in inspection["elements"] if not element["reusable_locator"])
+        selected = next(element for element in inspection["elements"] if not element["locator_strategy"])
         await self.dropdown.select_option(selected["element_id"])
         await self.page.get_by_role("button", name="Set testing goal", exact=True).click()
         goal = "Verify the selected element is visible on initial load."
@@ -379,11 +379,12 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
 
         response = await pending.value
         self.assertEqual(response.status, 422)
-        self.assertEqual(response.request.post_data_json, {})
+        self.assertEqual(response.request.post_data_json, {"action": "design"})
         detail = (await response.json())["detail"]
         self.assertEqual(detail["error"], "INVALID_LOCATORS")
         await expect(self.page.locator(".assistant-error")).to_contain_text(detail["message"])
         await expect(self.page.locator(".assistant-error")).to_contain_text(selected["label"])
+        await expect(self.page.get_by_text("No assistant response yet", exact=True)).to_have_count(0)
         self.assertEqual(await self.page.locator(".message-assistant, .assistant-usage").count(), 0)
 
         session = await self.page.request.get(f"{FRONTEND_URL}/sessions/{session_id}")
@@ -396,59 +397,53 @@ class PagePreviewTests(unittest.IsolatedAsyncioTestCase):
         os.environ.get("INSPECTION_TEST_ASSISTANT") == "1",
         "Set INSPECTION_TEST_ASSISTANT=1 to exercise a real configured Ollama model.",
     )
-    async def test_assistant_displays_a_real_model_reply_and_usage(self):
+    async def test_assistant_reviews_a_real_model_draft(self):
         inspection, session_id = await self.inspect_from_ui()
         selected = next(element for element in inspection["elements"] if element["reusable_locator"] == "#page-url")
         await self.dropdown.select_option(selected["element_id"])
         await self.page.get_by_role("button", name="Set testing goal", exact=True).click()
-        await self.page.get_by_label("Testing goal", exact=True).fill(
-            "Test filling the selected Page URL field. If I have not supplied the exact text to enter "
-            "and the expected value, ask for those details before generating a test."
-        )
+        goal = "On initial load, verify the selected Page URL field is visible. Draft one positive visibility test. No input or validation is in scope."
+        await self.page.get_by_label("Testing goal", exact=True).fill(goal)
 
-        def is_assistant_reply(response):
-            return (response.request.method == "POST"
-                    and urlsplit(response.url).path == f"/sessions/{session_id}/assistant")
+        def is_assistant_reply(action):
+            return lambda response: (
+                response.request.method == "POST"
+                and urlsplit(response.url).path == f"/sessions/{session_id}/assistant"
+                and response.request.post_data_json.get("action") == action
+            )
 
         async with self.page.expect_response(
-            is_assistant_reply, timeout=210_000,
+            is_assistant_reply("design"), timeout=210_000,
         ) as pending:
             await self.page.get_by_role("button", name="Analyze selection", exact=True).click()
             await expect(self.page.get_by_text("Waiting for assistant…", exact=True).last).to_be_visible()
 
         response = await pending.value
-        clarification = await response.json()
-        self.assertEqual(response.status, 200, str(clarification))
-        self.assertEqual(clarification["status"], "CLARIFICATION_REQUIRED", str(clarification))
-        await expect(self.page.get_by_label("Clarification requested")).to_contain_text(clarification["content"])
-        answer = f"Enter {FRONTEND_URL}/ in the textbox and verify its value exactly equals that same URL."
-        await self.page.get_by_label("Reply to assistant", exact=True).fill(answer)
-        async with self.page.expect_response(is_assistant_reply, timeout=210_000) as pending:
-            await self.page.get_by_role("button", name="Send", exact=True).click()
-
+        draft = await response.json()
+        self.assertEqual(response.status, 200, str(draft))
+        self.assertEqual(draft["status"], "TEST_CASES_READY", str(draft))
+        self.assertGreater(draft["total_tokens"], 0)
+        await expect(self.page.get_by_text("Pending Review", exact=False)).to_be_visible()
+        endpoint = f"{FRONTEND_URL}/sessions/{session_id}/assistant"
+        async with self.page.expect_download() as downloaded:
+            await self.page.get_by_role("button", name="Export Markdown").click()
+        self.assertEqual((await downloaded.value).suggested_filename, "test-cases.md")
+        await self.page.get_by_text("Edit TC-001", exact=True).click()
+        await self.page.get_by_label("Title", exact=True).fill("Page URL is visible")
+        async with self.page.expect_response(is_assistant_reply("approve_cases")) as pending:
+            await self.page.get_by_role("button", name="Approve selected test cases").click()
         response = await pending.value
-        requirements = response.request.post_data_json["additional_requirements"]
-        self.assertIn(clarification["content"], requirements)
-        self.assertIn(answer, requirements)
         reply = await response.json()
         self.assertEqual(response.status, 200, str(reply))
-        self.assertTrue(reply["model"])
-        self.assertGreater(reply["total_tokens"], 0)
-        self.assertGreater(reply["response_time_seconds"], 0)
-        message = self.page.locator(".message-assistant").last
-        await expect(self.page.locator(".message-assistant")).to_have_count(2)
-        if reply["status"] == "CLARIFICATION_REQUIRED":
-            await expect(message.get_by_text(reply["content"], exact=True)).to_be_visible()
-            await expect(self.page.get_by_label("Reply to assistant", exact=True)).to_be_enabled()
-        else:
-            self.assertIn(reply["status"], ("CODE_GENERATED", "CODE_REVIEW_REQUIRED"))
-            if reply["content"]:
-                await expect(message.locator("pre code")).to_have_text(reply["content"])
-            for error in reply["validation_errors"]:
-                await expect(message.get_by_text(error, exact=True)).to_be_visible()
-        await expect(self.page.locator(".assistant-usage")).to_contain_text(reply["model"])
-        await expect(self.page.locator(".assistant-error")).to_have_count(0)
-        print(f"\n{reply['status']}: {reply['model']}, {reply['total_tokens']} tokens, {reply['response_time_seconds']} s")
+        self.assertEqual(reply["workflow"]["stage"], "cases_approved")
+        await expect(self.page.get_by_role("region", name="Test case review")).to_contain_text("Status: Approved")
+        saved = await self.page.request.get(endpoint, params={"inspection_id": inspection["inspection_id"]})
+        self.assertEqual((await saved.json())["cases"][0]["title"], "Page URL is visible")
+        for action in ("generate_code", "run"):
+            unavailable = await self.page.request.post(endpoint, data={"action": action})
+            self.assertEqual(unavailable.status, 422)
+        usage = await self.page.request.get(f"{FRONTEND_URL}/sessions/{session_id}/usage")
+        self.assertEqual([call["purpose"] for call in (await usage.json())["calls"]], ["test_cases"])
 
 
 if __name__ == "__main__":

@@ -1,107 +1,168 @@
-
 import asyncio
 import json
+import logging
 import os
+import re
 import time
+from collections.abc import Callable
+from typing import TypeVar
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
+from pydantic import BaseModel, ValidationError
 
-OLLAMA_URL = os.getenv(
-    "OLLAMA_URL",
-    "http://127.0.0.1:11434/api/generate",
-)
-MODEL_NAME = os.getenv("OLLAMA_MODEL", "qwen2.5-coder:3b")
-OLLAMA_TIMEOUT = 180
+from backend.app.schemas.model_usage import ModelUsage
+
+
+logger = logging.getLogger("uvicorn.error")
+ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
+SENSITIVE_KEY = r"password|passwd|secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|authorization|cookie|credential"
 
 
 class OllamaError(Exception):
-    """Raised when the local AI model cannot return a valid response."""
+    pass
 
 
-def _call_ollama(prompt: str) -> dict:
-    payload = {
-        "model": MODEL_NAME,
-        "prompt": prompt,
-        "stream": False,
-        "options": {
-            "temperature": 0,
-        },
-    }
+class ModelOutputError(Exception):
+    pass
 
-    request = Request(
-        OLLAMA_URL,
-        data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
 
+def redact_log(text: str) -> str:
+    # Redact configured secrets and common credential and personal-data formats.
+    for key, value in os.environ.items():
+        if len(value) >= 4 and re.search(r"PASSWORD|SECRET|API_KEY|TOKEN|CREDENTIAL", key, re.I):
+            text = text.replace(value, "[REDACTED]")
+    text = re.sub(r"(?i)(https?://)[^/\s\"'@]+@", r"\1[REDACTED]@", text)
+    text = re.sub(r"(https?://[^\s\"'\\?#]+)[?#][^\s\"'\\]*", r"\1?[REDACTED]", text)
+    text = re.sub(r"(?i)\bBearer\s+[\w.\-]+", "Bearer [REDACTED]", text)
+    text = re.sub(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+\b", "[REDACTED]", text)
+    text = re.sub(r"(?i)\b(?:sk|ghp|gho|github_pat)[_-][A-Za-z0-9_-]{12,}\b", "[REDACTED]", text)
+    text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[REDACTED EMAIL]", text)
+    text = re.sub(r"\b(?:\d[ -]?){13,19}\b", "[REDACTED NUMBER]", text)
+    text = re.sub(r"(?i)(\b(?:enter|type|fill)\s+)[\"'][^\"']+[\"'](?=[^\n.]*\b(?:password|secret|token)\b)",
+                  r"\1[REDACTED]", text)
+    pairs = rf"(?im)(\b(?:{SENSITIVE_KEY})\b[\"']?\s*(?::|=|\bis\b)\s*)(?:\"[^\"]*\"|'[^']*'|[^,;\n]+)"
+    text = re.sub(pairs, r"\1[REDACTED]", text)
+    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
+
+
+def audit_json(value: object) -> str:
+    def mask(item):
+        if isinstance(item, dict):
+            return {
+                key: "[REDACTED]" if (
+                    re.fullmatch(SENSITIVE_KEY, key, re.I)
+                    or key == "test_data"
+                ) and val is not None else mask(val)
+                for key, val in item.items()
+            }
+        if isinstance(item, list):
+            return [mask(entry) for entry in item]
+        return redact_log(item) if isinstance(item, str) else item
+
+    return json.dumps(mask(value), ensure_ascii=False, indent=2)
+
+
+def _send(url: str, payload: dict) -> tuple[int, str]:
+    request = Request(url, data=json.dumps(payload).encode(), method="POST",
+                      headers={"Content-Type": "application/json"})
     try:
-        with urlopen(request, timeout=OLLAMA_TIMEOUT) as response:
-            result = json.load(response)
-
-    except HTTPError as exc:
-        raise OllamaError(
-            f"Ollama returned HTTP {exc.code}."
-        ) from exc
-
-    except URLError as exc:
-        raise OllamaError(
-            "Cannot connect to Ollama. Check that Ollama is running."
-        ) from exc
-
-    except TimeoutError as exc:
-        raise OllamaError(
-            "Ollama request timed out."
-        ) from exc
-
-    except (json.JSONDecodeError, UnicodeDecodeError) as exc:
-        raise OllamaError(
-            "Ollama returned an invalid JSON response."
-        ) from exc
-
-    if not isinstance(result, dict):
-        raise OllamaError("Unexpected Ollama response format.")
-
-    if result.get("error"):
-        raise OllamaError(str(result["error"]))
-
-    if result.get("done") is not True:
-        raise OllamaError("Ollama did not complete the generation.")
-
-    generated_text = result.get("response")
-
-    if not isinstance(generated_text, str) or not generated_text.strip():
-        raise OllamaError("Ollama returned an empty response.")
-
-    return result
+        with urlopen(request, timeout=180) as response:
+            return response.status, response.read().decode("utf-8", errors="replace")
+    except HTTPError as error:
+        return error.code, error.read().decode("utf-8", errors="replace")
+    except (URLError, TimeoutError) as error:
+        raise OllamaError("Ollama could not respond. Check the local server and selected model.") from error
 
 
-async def generate_with_ollama(prompt: str) -> dict:
-    if not isinstance(prompt, str) or not prompt.strip():
-        raise ValueError("Prompt must not be empty.")
+async def call_model(
+    system: str,
+    prompt: dict,
+    schema: type[ResponseModel],
+    validate: Callable[[ResponseModel], None],
+    save_usage: Callable[[ModelUsage], None],
+) -> tuple[ResponseModel, ModelUsage]:
+    url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/generate")
+    target = urlsplit(url)
+    if target.scheme not in ("http", "https") or target.hostname not in ("127.0.0.1", "localhost", "::1"):
+        raise OllamaError("Configure OLLAMA_URL to point to a local Ollama server.")
 
-    start_time = time.perf_counter()
-
-    result = await asyncio.to_thread(_call_ollama, prompt)
-
-    response_time = time.perf_counter() - start_time
-
-    input_tokens = result.get("prompt_eval_count")
-    output_tokens = result.get("eval_count")
-
-    total_tokens = (
-        input_tokens + output_tokens
-        if isinstance(input_tokens, int)
-        and isinstance(output_tokens, int)
-        else None
-    )
-
-    return {
-        "model": result.get("model", MODEL_NAME),
-        "response": result["response"].strip(),
-        "response_time_seconds": round(response_time, 3),
-        "input_tokens": input_tokens,
-        "output_tokens": output_tokens,
-        "total_tokens": total_tokens,
+    model = os.getenv("TEST_CASE_MODEL") or "deepseek-r1:8b"
+    payload = {
+        "model": model,
+        "system": system,
+        "prompt": json.dumps(prompt, ensure_ascii=False, indent=2),
+        "format": schema.model_json_schema(),
+        "stream": False,
+        "think": False,
+        "options": {"temperature": 0, "num_predict": 3000},
     }
+    started = time.perf_counter()
+    raw_response = None
+    usage = None
+    errors = []
+    try:
+        status, raw_response = await asyncio.to_thread(_send, url, payload)
+        if status != 200:
+            raise OllamaError(f"Ollama returned HTTP {status}. Check that {model} is installed.")
+        try:
+            envelope = json.loads(raw_response)
+            if not isinstance(envelope, dict) or not isinstance(envelope.get("response"), str):
+                raise ValueError
+        except ValueError as error:
+            raise OllamaError("Ollama returned an invalid response.") from error
+
+        prompt_tokens = envelope.get("prompt_eval_count")
+        output_tokens = envelope.get("eval_count")
+        usage = ModelUsage(
+            model=envelope.get("model") or model, provider="Ollama", setup="Local Ollama",
+            prompt_tokens=prompt_tokens, completion_tokens=output_tokens,
+            total_tokens=prompt_tokens + output_tokens if prompt_tokens is not None and output_tokens is not None else None,
+            response_time_ms=round((time.perf_counter() - started) * 1000, 1),
+        )
+        save_usage(usage)
+        try:
+            result = schema.model_validate_json(envelope["response"])
+            validate(result)
+        except ValidationError as error:
+            errors = [
+                f"{'.'.join(map(str, issue['loc']))}: {issue['msg']}"
+                for issue in error.errors(include_input=False, include_url=False)
+            ]
+            raise ModelOutputError("The model response failed validation. Please try again.") from error
+        except ValueError as error:
+            raise ModelOutputError(str(error)) from error
+
+        return result, usage
+    except (OllamaError, ModelOutputError) as error:
+        if not errors:
+            errors = [str(error)]
+        raise
+    finally:
+        audit_response = redact_log(raw_response) if raw_response is not None else "(no response)"
+        if raw_response is not None:
+            try:
+                logged = json.loads(raw_response)
+                if isinstance(logged, dict) and isinstance(logged.get("response"), str):
+                    # Token IDs can reconstruct the unredacted prompt.
+                    logged.pop("context", None)
+                    try:
+                        logged["response"] = json.loads(logged["response"])
+                    except ValueError:
+                        pass
+                    audit_response = audit_json(logged)
+            except ValueError:
+                pass
+        logger.info(
+            "\nAI call: test_cases\nConfiguration:\n%s\nSystem prompt:\n%s\nUser prompt:\n%s\n"
+            "Raw model response (redacted):\n%s\nUsage:\n%s\nValidation errors:\n%s",
+            audit_json({**{key: val for key, val in payload.items() if key not in ("system", "prompt")},
+                        "endpoint": target.path, "timeout_seconds": 180}),
+            redact_log(system), audit_json(prompt), audit_response,
+            audit_json(usage.model_dump() if usage else {
+                "prompt_tokens": None, "completion_tokens": None, "total_tokens": None,
+                "response_time_ms": round((time.perf_counter() - started) * 1000, 1),
+            }),
+            audit_json(errors),
+        )

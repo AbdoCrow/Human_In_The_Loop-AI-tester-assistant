@@ -1,7 +1,9 @@
 import type {
+  AssistantAction,
   AssistantMessage,
   AssistantReply,
   AssistantUsage,
+  AssistantWorkflow,
   BoundingBox,
   CreatedSession,
   Inspection,
@@ -414,14 +416,18 @@ export async function getSession(
 
 export async function requestAssistantReply(
   sessionId: string,
-  additionalRequirements: string | null,
+  action: AssistantAction,
   signal?: AbortSignal,
 ): Promise<AssistantReply> {
   const path = `/sessions/${encodeURIComponent(sessionId)}/assistant`
-  const body = additionalRequirements ? { additional_requirements: additionalRequirements } : {}
+  const body = { ...action }
 
   if (import.meta.env.DEV) {
-    console.log('POST', `${apiBaseUrl}${path}`, body)
+    console.log('POST', `${apiBaseUrl}${path}`, {
+      action: body.action,
+      revision: body.revision,
+      approved_case_ids: body.approved_cases?.map((test) => test.test_id),
+    })
   }
 
   const response = await requestJson(path, {
@@ -433,10 +439,9 @@ export async function requestAssistantReply(
 
   if (
     !isRecord(response) ||
-    typeof response.content !== 'string' ||
-    (!response.content.trim() && response.status !== 'CODE_REVIEW_REQUIRED') ||
-    (response.status !== 'CLARIFICATION_REQUIRED' &&
-      response.status !== 'CODE_GENERATED' && response.status !== 'CODE_REVIEW_REQUIRED') ||
+    !isNonemptyString(response.content) ||
+    (response.status !== 'CLARIFICATION_REQUIRED' && response.status !== 'TEST_CASES_READY' &&
+      response.status !== 'WORKFLOW_UPDATED') ||
     !Array.isArray(response.validation_errors) ||
     !response.validation_errors.every(isNonemptyString)
   ) {
@@ -448,7 +453,30 @@ export async function requestAssistantReply(
     content: response.content,
     validation_errors: response.validation_errors,
     usage: readAssistantUsage(response),
+    workflow: readWorkflow(response.workflow),
   }
+}
+
+function readWorkflow(value: unknown): AssistantWorkflow | null {
+  if (value === null) {
+    return null
+  }
+  if (!isRecord(value) || !isNonemptyString(value.stage) ||
+    !isFiniteNumber(value.revision) || !isNonemptyString(value.inspection_id) ||
+    !Array.isArray(value.cases) || !Array.isArray(value.approved_ids)) {
+    throw new ApiError('The API returned an invalid review state.')
+  }
+  return value as unknown as AssistantWorkflow
+}
+
+export async function getAssistantWorkflow(
+  sessionId: string,
+  inspectionId: string,
+  signal: AbortSignal,
+): Promise<AssistantWorkflow | null> {
+  const path = '/sessions/' + encodeURIComponent(sessionId) + '/assistant?inspection_id=' +
+    encodeURIComponent(inspectionId)
+  return readWorkflow(await requestJson(path, { signal }))
 }
 
 export async function saveScope(
@@ -463,7 +491,11 @@ export async function saveScope(
   const path = `/sessions/${encodeURIComponent(sessionId)}/scope`
 
   if (import.meta.env.DEV) {
-    console.log('POST', `${apiBaseUrl}${path}`, scope)
+    console.log('POST', `${apiBaseUrl}${path}`, {
+      inspection_id: scope.inspection_id,
+      selected_element_ids: scope.selected_element_ids,
+      testing_goal: scope.testing_goal ? '[redacted]' : null,
+    })
   }
 
   const response = await requestJson(path, {

@@ -1,0 +1,144 @@
+from pathlib import Path
+from typing import TypedDict
+
+from langgraph.graph import END, START, StateGraph
+
+from backend.app.model_adapter import call_model
+from backend.app.persistence import SessionRepository
+from backend.app.schemas.workflow import CaseDrafts, DesignReply, WorkflowRequest
+
+
+PROMPTS = Path(__file__).with_name("prompts")
+
+
+class WorkflowConflict(Exception):
+    pass
+
+
+class GraphState(TypedDict):
+    action: WorkflowRequest
+    session_id: str
+    repository: SessionRepository
+    context: dict
+    workflow: dict
+
+
+def verify_cases(cases, allowed_ids: set[str]) -> None:
+    seen = set()
+    for case in cases:
+        if not set(case.element_ids).issubset(allowed_ids):
+            raise ValueError("A test case references elements outside the verified selection.")
+        if len(case.element_ids) != len(set(case.element_ids)):
+            raise ValueError("Element IDs must not be repeated within a case.")
+        steps = tuple(
+            (" ".join(step.action.lower().split()), " ".join(step.expected_result.lower().split()))
+            for step in case.steps
+        )
+        signature = (
+            tuple(sorted(case.element_ids)), tuple(case.preconditions),
+            tuple(case.test_data), steps, case.final_expected_result,
+        )
+        if signature in seen:
+            raise ValueError("Duplicate test cases were found.")
+        seen.add(signature)
+
+
+def usage_saver(state: GraphState):
+    context = state["context"]
+
+    def save(usage):
+        state["repository"].add_model_call(
+            state["session_id"], usage, context["inspection_id"],
+            [element["element_id"] for element in context["elements"]], "test_cases",
+        )
+
+    return save
+
+
+async def design_cases(state: GraphState) -> dict:
+    context = state["context"]
+    previous = state["workflow"]
+    clarification = state["action"].additional_requirements
+    same_scope = previous.get("context", {}).get("scope_key") == context["scope_key"]
+    answers = list(previous.get("answers", [])) if same_scope else []
+    if clarification:
+        answers.append({"question": previous.get("question"), "answer": clarification})
+    if len(answers) > 8:
+        raise WorkflowConflict("Add the agreed details to the testing goal and regenerate.")
+
+    def validate(reply):
+        if isinstance(reply.root, CaseDrafts):
+            verify_cases(reply.root.test_cases, {item["element_id"] for item in context["elements"]})
+
+    reply, usage = await call_model(
+        (PROMPTS / "test_cases.txt").read_text(encoding="utf-8"),
+        {**{key: value for key, value in context.items() if key != "scope_key"},
+         "clarifications": answers}, DesignReply, validate,
+        usage_saver(state),
+    )
+    question, cases = None, []
+    if isinstance(reply.root, CaseDrafts):
+        cases = [{**case.model_dump(), "test_id": f"TC-{index:03}"}
+                 for index, case in enumerate(reply.root.test_cases, 1)]
+    else:
+        question = reply.root.question
+    return {"workflow": {
+        "context": context,
+        "stage": "clarification" if question else "case_review",
+        "question": question,
+        "answers": answers,
+        "cases": cases,
+        "approved_ids": [],
+        "usage": usage.model_dump(),
+        "content": question or f"{len(cases)} test case(s) ready for review.",
+    }}
+
+
+def review_cases(state: GraphState) -> dict:
+    workflow = state["workflow"]
+    approved = state["action"].approved_cases
+    original_ids = {case["test_id"] for case in workflow["cases"]}
+    approved_ids = [case.test_id for case in approved]
+    if len(set(approved_ids)) != len(approved_ids) or not set(approved_ids).issubset(original_ids):
+        raise ValueError("Approve only test IDs from the draft you reviewed.")
+    verify_cases(approved, {item["element_id"] for item in workflow["context"]["elements"]})
+    edited = {case.test_id: case.model_dump() for case in approved}
+    return {"workflow": {
+        **workflow,
+        "stage": "cases_approved" if approved else "cases_rejected",
+        "cases": [edited.get(case["test_id"], case) for case in workflow["cases"]],
+        "approved_ids": approved_ids,
+        "content": f"{len(approved_ids)} test case(s) approved." if approved else "Test cases rejected.",
+    }}
+
+
+ACTIONS = {
+    "design": ("design_cases", None),
+    "clarify": ("design_cases", "clarification"),
+    "approve_cases": ("review_cases", "case_review"),
+}
+
+
+def next_node(state: GraphState) -> str:
+    action = state["action"]
+    workflow = state["workflow"]
+    node, required_stage = ACTIONS[action.action]
+    revision = workflow.get("revision")
+    if (required_stage or action.revision is not None) and action.revision != revision:
+        raise WorkflowConflict("This draft has changed. Reload it before continuing.")
+    if required_stage:
+        if workflow.get("stage") != required_stage:
+            raise WorkflowConflict("Complete the current review step before continuing.")
+        if workflow["context"]["scope_key"] != state["context"]["scope_key"]:
+            raise WorkflowConflict("The testing scope changed. Regenerate the cases for the new scope.")
+    if action.action == "clarify" and not action.additional_requirements:
+        raise ValueError("Enter an answer to the clarification question.")
+    return node
+
+
+builder = StateGraph(GraphState)
+for step in (design_cases, review_cases):
+    builder.add_node(step.__name__, step)
+    builder.add_edge(step.__name__, END)
+builder.add_conditional_edges(START, next_node, {node: node for node, _ in ACTIONS.values()})
+assistant_graph = builder.compile()

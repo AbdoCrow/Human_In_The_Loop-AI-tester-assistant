@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { requestAssistantReply } from '../api/client'
-import type { AssistantMessage, Inspection, SessionSnapshot } from '../types'
+import { getAssistantWorkflow, requestAssistantReply } from '../api/client'
+import type { AssistantAction, AssistantMessage, AssistantWorkflow, Inspection, SessionSnapshot, TestCase } from '../types'
 import { getElementId } from '../utils/inspection'
 import { useScopeSync } from './useScopeSync'
 
@@ -13,7 +13,7 @@ interface UseAssistantOptions {
   canSaveScopeAutomatically: boolean
 }
 
-type RequestKind = 'goal' | 'message'
+type RequestKind = AssistantAction['action']
 
 interface PendingRequest {
   inspectionId: string
@@ -23,11 +23,6 @@ interface PendingRequest {
 interface RequestError {
   inspectionId: string
   message: string
-}
-
-interface ClarificationContext {
-  previousRequirements: string | null
-  question: string | null
 }
 
 export function useAssistant({
@@ -43,8 +38,8 @@ export function useAssistant({
   const [allMessages, setAllMessages] = useState<AssistantMessage[]>([])
   const [pendingRequest, setPendingRequest] = useState<PendingRequest | null>(null)
   const [requestError, setRequestError] = useState<RequestError | null>(null)
+  const [workflow, setWorkflow] = useState<AssistantWorkflow | null>(null)
   const activeRequest = useRef<AbortController | null>(null)
-  const clarifications = useRef(new Map<string, ClarificationContext>())
 
   const inspectionId = inspection?.inspection_id ?? null
   const goal = inspectionId ? goals.get(inspectionId) ?? '' : ''
@@ -56,6 +51,7 @@ export function useAssistant({
     ? requestError.message
     : null
   const isSending = pendingRequest !== null
+  const visibleWorkflow = workflow?.inspection_id === inspectionId ? workflow : null
   const scope = useScopeSync({
     sessionId,
     inspection,
@@ -71,13 +67,35 @@ export function useAssistant({
     setAllMessages([])
     setRequestError(null)
     setPendingRequest(null)
-    clarifications.current.clear()
+    setWorkflow(null)
 
     return () => {
       activeRequest.current?.abort()
       activeRequest.current = null
     }
   }, [sessionId])
+
+  useEffect(() => {
+    if (!sessionId || !inspectionId) {
+      return
+    }
+    const controller = new AbortController()
+    void getAssistantWorkflow(sessionId, inspectionId, controller.signal)
+      .then((stored) => {
+        if (!controller.signal.aborted && !activeRequest.current) {
+          setWorkflow(stored)
+        }
+      })
+      .catch((failure: unknown) => {
+        if (!controller.signal.aborted && !activeRequest.current) {
+          setRequestError({
+            inspectionId,
+            message: failure instanceof Error ? failure.message : 'Could not load the review.',
+          })
+        }
+      })
+    return () => controller.abort()
+  }, [sessionId, inspectionId])
 
   useEffect(() => {
     if (!savedSession || !sessionId) {
@@ -142,8 +160,8 @@ export function useAssistant({
     })
   }
 
-  async function submit(kind: RequestKind): Promise<void> {
-    const text = (kind === 'goal' ? goal : draftMessage).trim()
+  async function submit(kind: RequestKind, approvedCases?: TestCase[]): Promise<void> {
+    const text = (kind === 'clarify' ? draftMessage : goal).trim()
 
     if (
       !sessionId ||
@@ -171,23 +189,6 @@ export function useAssistant({
       return
     }
 
-    const contextKey = JSON.stringify([currentInspectionId, selectedIds, goal.trim()])
-    const previousClarification = clarifications.current.get(contextKey)
-    const question = previousClarification?.question
-    // Each model call starts fresh, so a short answer needs the question it answers.
-    const clarificationText = question ? 'Question: ' + question + '\nTester answer: ' + text : text
-    const additionalRequirements = kind === 'message'
-      ? [previousClarification?.previousRequirements, clarificationText].filter(Boolean).join('\n\n')
-      : null
-
-    if (additionalRequirements && additionalRequirements.length > 2000) {
-      setRequestError({
-        inspectionId: currentInspectionId,
-        message: 'Clarification answers exceed 2,000 characters. Combine them in the testing goal and analyze again.',
-      })
-      return
-    }
-
     const controller = new AbortController()
     activeRequest.current = controller
     setPendingRequest({ inspectionId: currentInspectionId, kind })
@@ -199,9 +200,19 @@ export function useAssistant({
         return
       }
 
-      const response = await requestAssistantReply(sessionId, additionalRequirements, controller.signal)
+      const response = await requestAssistantReply(sessionId, {
+        action: kind,
+        revision: visibleWorkflow?.revision,
+        additional_requirements: kind === 'clarify' ? text : undefined,
+        approved_cases: approvedCases,
+      }, controller.signal)
 
       if (controller.signal.aborted) {
+        return
+      }
+
+      setWorkflow(response.workflow)
+      if (kind !== 'design' && kind !== 'clarify') {
         return
       }
 
@@ -227,12 +238,7 @@ export function useAssistant({
       // Failed submissions remain in the input instead of appearing as delivered.
       setAllMessages((previous) => [...previous, submittedMessage, assistantMessage])
 
-      clarifications.current.set(contextKey, {
-        previousRequirements: additionalRequirements,
-        question: assistantMessage.needs_clarification ? response.content : null,
-      })
-
-      if (kind === 'message') {
+      if (kind === 'clarify') {
         setDraftMessages((previous) => {
           const nextDrafts = new Map(previous)
           nextDrafts.set(currentInspectionId, '')
@@ -264,12 +270,14 @@ export function useAssistant({
     error,
     isSending,
     scopeStatus: scope.status,
+    workflow: visibleWorkflow,
+    workflowAction: submit,
     isSubmittingGoal:
       pendingRequest?.inspectionId === inspectionId &&
-      pendingRequest.kind === 'goal',
+      pendingRequest.kind === 'design',
     setGoal,
     setDraftMessage,
-    analyzeSelection: () => submit('goal'),
-    sendMessage: () => submit('message'),
+    analyzeSelection: () => submit('design'),
+    sendMessage: () => submit('clarify'),
   }
 }
