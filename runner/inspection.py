@@ -55,6 +55,48 @@ def validate_url(url: str) -> str:
     return cleaned_url
 
 
+async def generate_reusable_locator(locator: Locator) -> str | None:
+  
+    return await locator.evaluate(
+        """element => {
+            const tag = element.localName;
+            const candidates = [];
+            const id = element.getAttribute('id');
+            if (id) candidates.push('#' + CSS.escape(id));
+
+            for (const attr of ['data-testid', 'data-test', 'data-qa',
+                                'name', 'aria-label', 'placeholder']) {
+                const value = element.getAttribute(attr);
+                if (value) {
+                    candidates.push(`${tag}[${attr}=${CSS.escape(value)}]`);
+                }
+            }
+
+            const type = element.getAttribute('type');
+            if (type) {
+                candidates.push(`${tag}[type=${CSS.escape(type)}]`);
+            }
+
+            if (tag === 'a') {
+                const href = element.getAttribute('href');
+                if (href) candidates.push(`a[href=${CSS.escape(href)}]`);
+            }
+
+            for (const selector of candidates) {
+                try {
+                    const matches = element.ownerDocument.querySelectorAll(selector);
+                    if (matches.length === 1 && matches[0] === element) {
+                        return selector;
+                    }
+                } catch (_) {
+                    // Ignore invalid candidates and check the next attribute.
+                }
+            }
+            return null;
+        }"""
+    )
+
+
 async def discover_elements(
     page: Page,
     element_ids: dict[str, str] | None = None,
@@ -82,6 +124,7 @@ async def discover_elements(
             )
 
         locator_text = str(locator)
+        reusable_locator = await generate_reusable_locator(locator)
 
         # Retain IDs across captures, even when controls are added or removed.
         if locator_text not in element_ids:
@@ -92,6 +135,7 @@ async def discover_elements(
             "label": label,
             "role": description.split(" ", 1)[0] if description else None,
             "locator": locator_text,
+            "reusable_locator": reusable_locator,
             "match_count": match_count,
         }
         discovered_elements.append(DiscoveredElement(record, locator))
