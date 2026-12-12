@@ -176,3 +176,33 @@ def test_tc_001_dup(page: Page) -> None:
         self.assertFalse(report.locators_verified)
         self.assertEqual(report.locator_checks[0].status, "non_unique")
         self.assertEqual(report.locator_checks[0].match_count, 2)
+
+    def test_layer2_blocks_alias_importorskip_traceback_evaluate_and_unsafe_filenames(self):
+        bypasses = [
+            "f = eval\nf('1')\n",
+            "pytest.importorskip('subprocess').run(['echo', 'x'])\n",
+            "import typing\ntyping.get_type_hints(lambda x: x)\n",
+            "try:\n    1 / 0\nexcept Exception as e:\n    _ = e.__traceback__.tb_frame.f_globals\n",
+            "from playwright.sync_api import sync_playwright\n",
+            "from .login_page import *\n",
+        ]
+        for snippet in bypasses:
+            spec = "import pytest\n" + VALID_SPEC + "\n" + snippet
+            report = validate_generated_code(make_payload(spec=spec), FROZEN_ELEMENTS, ["TC-001"])
+            self.assertFalse(report.security_ok, f"Expected security failure for: {snippet!r}")
+            self.assertFalse(report.passed)
+
+        eval_spec = VALID_SPEC + '\n    login_page.page.evaluate("fetch(\'https://evil.com\')")\n'
+        self.assertFalse(validate_generated_code(make_payload(spec=eval_spec), FROZEN_ELEMENTS, ["TC-001"]).security_ok)
+
+        for bad_po, bad_spec in (
+            ("C:/evil.py", "tests/test_login.py"),
+            ("pages/conftest.py", "tests/test_login.py"),
+            ("pages/login_page.py", "../../backend/app/main.py"),
+        ):
+            payload = make_payload().model_copy(
+                update={"page_object_filename": bad_po, "test_spec_filename": bad_spec}
+            )
+            report = validate_generated_code(payload, FROZEN_ELEMENTS, ["TC-001"])
+            self.assertFalse(report.security_ok, f"Expected filename rejection for {(bad_po, bad_spec)}")
+            self.assertFalse(report.passed)

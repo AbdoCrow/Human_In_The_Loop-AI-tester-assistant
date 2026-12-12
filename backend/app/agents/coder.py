@@ -25,6 +25,7 @@ from backend.app.model_adapter import call_model, fence_untrusted_observations
 from backend.app.schemas.artifacts import CodeArtifactPayload
 from backend.app.schemas.maintenance import LocatorDiffItem
 from backend.app.schemas.model_usage import ModelUsage
+from backend.app.validators.code_validator import validate_safe_artifact_filename
 
 
 PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
@@ -39,19 +40,14 @@ def _noop_usage(_usage: ModelUsage) -> None:
 
 
 def _validate_safe_artifact_filenames(payload: CodeArtifactPayload) -> None:
-    """Reject path traversal or non-Python filenames before code ever reaches disk."""
+    """Reject path traversal, drive/absolute paths, conftest.py, or non-Python filenames."""
     for label, filename in (
         ("page_object_filename", payload.page_object_filename),
         ("test_spec_filename", payload.test_spec_filename),
     ):
-        cleaned = filename.strip()
-        if (
-            not cleaned.endswith(".py")
-            or "\\" in cleaned
-            or cleaned.startswith("/")
-            or ".." in Path(cleaned).parts
-        ):
-            raise ValueError(f"{label} must be a safe relative .py path (got {filename!r}).")
+        err = validate_safe_artifact_filename(filename, label)
+        if err:
+            raise ValueError(err)
 
 
 def _extract_selected_element_ids(approved_cases: list[dict[str, object]]) -> list[str] | None:

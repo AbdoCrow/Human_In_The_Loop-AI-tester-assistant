@@ -13,6 +13,16 @@ from backend.app.validators.locator_verifier import PLAYWRIGHT_LOCATOR_METHODS, 
 
 
 ALLOWED_IMPORT_ROOTS = frozenset({"playwright", "pytest", "re", "typing"})
+ALLOWED_PLAYWRIGHT_MODULES = frozenset({"playwright.sync_api"})
+ALLOWED_PLAYWRIGHT_SYMBOLS = frozenset({
+    "Page",
+    "Locator",
+    "expect",
+    "FrameLocator",
+    "Response",
+    "TimeoutError",
+})
+SAFE_DUNDER_ATTRS = frozenset({"__init__"})
 BLOCKED_CALL_NAMES = frozenset({
     "eval",
     "exec",
@@ -27,6 +37,7 @@ BLOCKED_CALL_NAMES = frozenset({
     "locals",
     "vars",
     "breakpoint",
+    "memoryview",
 })
 BLOCKED_ATTRIBUTES = frozenset({
     "system",
@@ -35,16 +46,63 @@ BLOCKED_ATTRIBUTES = frozenset({
     "subprocess",
     "shutil",
     "pathlib",
-    "__subclasses__",
-    "__globals__",
-    "__builtins__",
-    "__class__",
-    "__mro__",
-    "__dict__",
-    "__import__",
     "sleep",
+    "tb_frame",
+    "tb_next",
+    "f_globals",
+    "f_locals",
+    "f_builtins",
+    "f_back",
+    "f_code",
+    "gi_frame",
+    "cr_frame",
+    "ag_frame",
+    "importorskip",
+    "get_type_hints",
+    "sync_playwright",
+    "evaluate",
+    "evaluate_handle",
+    "evaluate_all",
+    "add_init_script",
+    "expose_function",
+    "expose_binding",
+    "request",
 })
-BLOCKED_NAME_REFS = frozenset({"__builtins__", "__import__", "__loader__", "__spec__"})
+BLOCKED_NAME_REFS = frozenset({
+    "__builtins__",
+    "__import__",
+    "__loader__",
+    "__spec__",
+    "importorskip",
+    "get_type_hints",
+    "sync_playwright",
+}) | (BLOCKED_CALL_NAMES - {"input"})
+RESERVED_FILENAMES = frozenset({"conftest.py"})
+_SAFE_FILENAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(?:/[A-Za-z_][A-Za-z0-9_]*)*\.py$")
+
+
+def validate_safe_artifact_filename(filename: str, label: str = "artifact_filename") -> str | None:
+    """Return an error string if `filename` is unsafe (traversal, drive/abs path, conftest.py)."""
+    cleaned = filename.strip()
+    if (
+        not _SAFE_FILENAME_RE.fullmatch(cleaned)
+        or Path(cleaned).name.lower() in RESERVED_FILENAMES
+    ):
+        return f"{label} must be a safe relative .py path (got {filename!r})."
+    return None
+
+
+def validate_artifact_filenames(payload: CodeArtifactPayload) -> list[str]:
+    """Validate both POM and test spec filenames before code is approved or written to disk."""
+    errors: list[str] = []
+    for label, filename in (
+        ("page_object_filename", payload.page_object_filename),
+        ("test_spec_filename", payload.test_spec_filename),
+    ):
+        err = validate_safe_artifact_filename(filename, label)
+        if err:
+            errors.append(f"Security violation: {err}")
+    return errors
 
 
 def validate_python_syntax(code: str, filename: str) -> tuple[ast.Module | None, list[str]]:
@@ -81,8 +139,12 @@ class _SecurityASTVisitor(ast.NodeVisitor):
         self.errors: list[str] = []
 
     def _is_module_allowed(self, module_name: str) -> bool:
+        if module_name in self.allowed_local_modules:
+            return True
         root = module_name.split(".")[0]
-        return root in ALLOWED_IMPORT_ROOTS or module_name in self.allowed_local_modules
+        if root == "playwright":
+            return module_name in ALLOWED_PLAYWRIGHT_MODULES
+        return root in ALLOWED_IMPORT_ROOTS
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -95,6 +157,12 @@ class _SecurityASTVisitor(ast.NodeVisitor):
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
         module = node.module or ""
+        if any(alias.name == "*" for alias in node.names):
+            self.errors.append(
+                f"{self.filename}:{node.lineno}: Security violation: "
+                f"wildcard import from `{'.' * node.level}{module}` is not allowed."
+            )
+
         if node.level > 0:
             if node.level != 1 or module not in self.allowed_local_modules:
                 self.errors.append(
@@ -104,13 +172,20 @@ class _SecurityASTVisitor(ast.NodeVisitor):
             self.generic_visit(node)
             return
 
-        if any(alias.name == "*" for alias in node.names):
-            self.errors.append(
-                f"{self.filename}:{node.lineno}: Security violation: "
-                f"wildcard import from `{module}` is not allowed."
-            )
-
         if self._is_module_allowed(module):
+            for alias in node.names:
+                if alias.name == "*":
+                    continue
+                if module == "playwright.sync_api" and alias.name not in ALLOWED_PLAYWRIGHT_SYMBOLS:
+                    self.errors.append(
+                        f"{self.filename}:{node.lineno}: Security violation: "
+                        f"import of `{alias.name}` from `{module}` is not allowed."
+                    )
+                elif alias.name in BLOCKED_ATTRIBUTES or alias.name in BLOCKED_NAME_REFS:
+                    self.errors.append(
+                        f"{self.filename}:{node.lineno}: Security violation: "
+                        f"import of `{alias.name}` from `{module}` is blocked."
+                    )
             self.generic_visit(node)
             return
 
@@ -135,7 +210,12 @@ class _SecurityASTVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
-        if node.attr in BLOCKED_ATTRIBUTES:
+        is_blocked_dunder = (
+            node.attr.startswith("__")
+            and node.attr.endswith("__")
+            and node.attr not in SAFE_DUNDER_ATTRS
+        )
+        if is_blocked_dunder or node.attr in BLOCKED_ATTRIBUTES:
             self.errors.append(
                 f"{self.filename}:{node.lineno}: Security violation: "
                 f"access to attribute `.{node.attr}` is blocked."
@@ -309,14 +389,18 @@ def validate_generated_code(
         )
 
     allowed_local_modules = _resolve_allowed_local_modules(payload.page_object_filename)
-    security_errors = validate_ast_security(
-        pom_tree,
-        payload.page_object_filename,
-        allowed_local_modules=set(),
-    ) + validate_ast_security(
-        spec_tree,
-        payload.test_spec_filename,
-        allowed_local_modules=allowed_local_modules,
+    security_errors = (
+        validate_artifact_filenames(payload)
+        + validate_ast_security(
+            pom_tree,
+            payload.page_object_filename,
+            allowed_local_modules=set(),
+        )
+        + validate_ast_security(
+            spec_tree,
+            payload.test_spec_filename,
+            allowed_local_modules=allowed_local_modules,
+        )
     )
     security_ok = len(security_errors) == 0
 

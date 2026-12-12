@@ -5,7 +5,7 @@ Owner: Member 1 (Artificial Intelligence, Agents & Validators Lead)
 
 import ast
 
-from backend.app.agents.coder import (
+from backend.app.agents.locator_registry import (
     LocatorRegistryError,
     canonicalize_python_locator,
     extract_locator_strategy,
