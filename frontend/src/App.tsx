@@ -15,6 +15,9 @@ import InspectionPage from './pages/InspectionPage'
 import TestingGoalPage from './pages/TestingGoalPage'
 import { formatInspectionTime } from './utils/inspection'
 
+// TODO(Member 4): Expand Page union to include 'code' | 'runs' | 'maintain', wire
+// navigationItems below to CodeReviewPage, TestRunsPage, MaintenancePage, and HistoryPage,
+// and surface Observed Facts / Confirmed Rules / Assumptions badges on the Test Cases view.
 type Page = 'overview' | 'inspect' | 'goal' | 'history'
 
 interface NavigationItem {

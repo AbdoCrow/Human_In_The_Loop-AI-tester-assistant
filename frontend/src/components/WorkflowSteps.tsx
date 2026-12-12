@@ -15,6 +15,8 @@ export function WorkflowSteps({ currentStep }: { currentStep: number }) {
             >
               <span className="step-number">{index + 1}</span>
               <span className="step-name">{step}</span>
+              {/* TODO(Member 4): Remove the "(unavailable)" marker for steps >= 2 as
+                  Code Review, Test Runs, and Maintenance pages go live. */}
               {index >= 2 && (
                 <span className="sr-only"> (unavailable)</span>
               )}
