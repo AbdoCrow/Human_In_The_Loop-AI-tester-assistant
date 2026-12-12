@@ -1,8 +1,10 @@
+from dataclasses import asdict
 from pathlib import Path
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
+from backend.app.agents.tools import ScopedToolDispatcher, ToolContext
 from backend.app.model_adapter import call_model, fence_untrusted_observations
 from backend.app.persistence import SessionRepository
 from backend.app.schemas.workflow import CaseDrafts, Clarification, DesignReply, WorkflowRequest
@@ -92,7 +94,24 @@ async def design_cases(state: GraphState) -> dict:
     if len(answers) > 8:
         raise WorkflowConflict("Add the agreed details to the testing goal and regenerate.")
 
-    allowed_ids = {item["element_id"] for item in context["elements"]}
+    selected_ids = tuple(
+        str(item["element_id"]) for item in context["elements"] if item.get("element_id")
+    )
+    dispatcher = ScopedToolDispatcher(
+        context=ToolContext(
+            session_id=state["session_id"],
+            inspection_id=str(context.get("inspection_id", "")),
+            url=str(context.get("url", "")),
+            captured_at=str(context.get("captured_at", "")),
+            frozen_elements=tuple(context["elements"]),
+            selected_element_ids=selected_ids,
+        ),
+        agent_role="planner",
+    )
+    selected_bundle = dispatcher.call("get_selected_elements")
+    dispatcher.call("get_inspection_summary")
+    grounded_context = {**context, "elements": selected_bundle["elements"]}
+    allowed_ids = {item["element_id"] for item in grounded_context["elements"]}
 
     def validate(reply):
         if isinstance(reply.root, CaseDrafts):
@@ -102,7 +121,7 @@ async def design_cases(state: GraphState) -> dict:
 
     reply, usage = await call_model(
         (PROMPTS / "test_cases.txt").read_text(encoding="utf-8"),
-        build_planner_prompt_payload(context, answers),
+        build_planner_prompt_payload(grounded_context, answers),
         DesignReply,
         validate,
         usage_saver(state),
@@ -132,6 +151,7 @@ async def design_cases(state: GraphState) -> dict:
         "cases": cases,
         "approved_ids": [],
         "usage": usage.model_dump(),
+        "tool_audit_log": [asdict(entry) for entry in dispatcher.audit_log],
         "content": question or f"{len(cases)} test case(s) ready for review.",
     }}
 

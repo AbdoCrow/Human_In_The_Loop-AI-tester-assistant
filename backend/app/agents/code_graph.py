@@ -18,6 +18,8 @@ from backend.app.agents.coder import (
     propose_maintenance_repair,
     revise_pom_code,
 )
+from backend.app.agents.locator_registry import LocatorRegistryError
+from backend.app.agents.tools import ScopedToolDispatcher, ToolAuditEntry, ToolContext
 from backend.app.schemas.artifacts import CodeArtifactPayload, ValidationReport
 from backend.app.schemas.maintenance import LocatorDiffItem
 from backend.app.schemas.model_usage import ModelUsage
@@ -36,6 +38,7 @@ class CodeWorkflowResult:
     validation: ValidationReport
     attempts: int
     usages: list[ModelUsage]
+    tool_audit_log: tuple[ToolAuditEntry, ...] = ()
 
 
 class CodeGraphState(TypedDict, total=False):
@@ -51,10 +54,76 @@ class CodeGraphState(TypedDict, total=False):
     confirmed_changes: list[LocatorDiffItem]
     max_retries: int
     save_usage: Callable[[ModelUsage], None] | None
+    session_id: str
+    inspection_id: str
+    tool_context: ToolContext | None
+    tool_audit_log: list[ToolAuditEntry]
     attempt: int
     draft: CodeArtifactPayload | None
     validation: ValidationReport | None
     usages: list[ModelUsage]
+
+
+def _resolve_selected_ids_for_tools(state: CodeGraphState) -> tuple[str, ...]:
+    mode = state["mode"]
+    available = {
+        str(el["element_id"])
+        for el in state["frozen_elements"]
+        if isinstance(el, dict) and el.get("element_id")
+    }
+    ids: list[str] = []
+    if mode == "generate":
+        for case in state.get("approved_cases", []):
+            if isinstance(case.get("element_ids"), list):
+                ids.extend(str(eid).strip() for eid in case["element_ids"] if str(eid).strip() in available)
+    elif mode == "revise" and state.get("current_code") is not None:
+        ids.extend(eid for eid in state["current_code"].element_bindings.values() if eid in available)
+    elif mode == "repair":
+        for item in state.get("confirmed_changes", []):
+            if item.recommended_candidate and item.recommended_candidate.rescan_element_id in available:
+                ids.append(item.recommended_candidate.rescan_element_id)
+
+    if not ids:
+        ids = [
+            str(el["element_id"])
+            for el in state["frozen_elements"]
+            if isinstance(el, dict)
+            and el.get("element_id")
+            and not isinstance(el.get("match_count"), bool)
+            and el.get("match_count") == 1
+        ]
+    return tuple(dict.fromkeys(ids))
+
+
+def load_evidence(state: CodeGraphState) -> dict[str, object]:
+    """Load server-scoped read-only evidence through `ScopedToolDispatcher` before calling Coder."""
+    ctx = state.get("tool_context")
+    if ctx is None:
+        ctx = ToolContext(
+            session_id=state.get("session_id") or "workflow",
+            inspection_id=state.get("inspection_id") or "",
+            url=state["target_url"],
+            captured_at="",
+            frozen_elements=tuple(state["frozen_elements"]),
+            selected_element_ids=_resolve_selected_ids_for_tools(state),
+            latest_execution_result=state.get("failure_context"),
+        )
+
+    dispatcher = ScopedToolDispatcher(context=ctx, agent_role="coder")
+    dispatcher.call("get_selected_elements")
+    if ctx.selected_element_ids:
+        try:
+            dispatcher.call("get_verified_locator_map")
+        except LocatorRegistryError:
+            pass
+
+    updates: dict[str, object] = {"tool_audit_log": list(dispatcher.audit_log)}
+    if state["mode"] == "revise":
+        latest = dispatcher.call("get_latest_execution_result")
+        updates["tool_audit_log"] = list(dispatcher.audit_log)
+        if state.get("failure_context") is None and latest.get("status") == "ok":
+            updates["failure_context"] = latest.get("execution")
+    return updates
 
 
 async def run_coder(state: CodeGraphState) -> dict[str, object]:
@@ -144,9 +213,11 @@ def route_after_validation(state: CodeGraphState) -> str:
 
 
 _builder = StateGraph(CodeGraphState)
+_builder.add_node("load_evidence", load_evidence)
 _builder.add_node("run_coder", run_coder)
 _builder.add_node("validate_code", validate_code)
-_builder.add_edge(START, "run_coder")
+_builder.add_edge(START, "load_evidence")
+_builder.add_edge("load_evidence", "run_coder")
 _builder.add_edge("run_coder", "validate_code")
 _builder.add_conditional_edges(
     "validate_code",
@@ -170,6 +241,9 @@ async def run_code_workflow(
     confirmed_changes: list[LocatorDiffItem] | None = None,
     max_retries: int = MAX_CODER_RETRIES,
     save_usage: Callable[[ModelUsage], None] | None = None,
+    session_id: str = "",
+    inspection_id: str = "",
+    tool_context: ToolContext | None = None,
 ) -> CodeWorkflowResult:
     """Execute the bounded Coder -> Validator LangGraph and return a structured result."""
     final_state = await code_generation_graph.ainvoke({
@@ -185,6 +259,10 @@ async def run_code_workflow(
         "confirmed_changes": confirmed_changes or [],
         "max_retries": max(0, max_retries),
         "save_usage": save_usage,
+        "session_id": session_id,
+        "inspection_id": inspection_id,
+        "tool_context": tool_context,
+        "tool_audit_log": [],
         "attempt": 0,
         "draft": None,
         "validation": None,
@@ -195,4 +273,5 @@ async def run_code_workflow(
         validation=final_state["validation"],
         attempts=final_state["attempt"],
         usages=final_state["usages"],
+        tool_audit_log=tuple(final_state.get("tool_audit_log", [])),
     )

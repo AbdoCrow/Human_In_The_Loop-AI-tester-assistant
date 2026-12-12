@@ -46,6 +46,13 @@ def extract_locator_strategy(element: dict[str, object]) -> dict[str, object] | 
         if kind:
             return {**raw_strategy, "kind": kind.lower()}
 
+    # Accept `routes/assistant.py:selected_context()` shape where `locator` holds the strategy dict.
+    raw_locator = element.get("locator")
+    if isinstance(raw_locator, dict):
+        kind = _nonempty_str(raw_locator.get("kind"))
+        if kind:
+            return {**raw_locator, "kind": kind.lower()}
+
     reusable = _nonempty_str(element.get("reusable_locator"))
     if reusable and not reusable.startswith("<Locator "):
         return {"kind": "css", "selector": reusable}

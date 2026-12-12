@@ -94,6 +94,10 @@ class CodeGraphStage7Tests(unittest.TestCase):
         self.assertEqual(result.attempts, 1)
         self.assertEqual(len(result.usages), 1)
         self.assertEqual(len(saved_usages), 1)
+        self.assertEqual(
+            [entry.tool_name for entry in result.tool_audit_log],
+            ["get_selected_elements", "get_verified_locator_map"],
+        )
 
     def test_self_corrects_on_retry_and_passes_prior_errors(self):
         seen_errors: list[list[str] | None] = []

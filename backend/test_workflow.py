@@ -153,3 +153,7 @@ class CaseValidationTests(unittest.TestCase):
             ["Empty email is rejected"],
         )
         self.assertEqual(result["workflow"]["cases"][0]["test_id"], "TC-001")
+        self.assertEqual(
+            [entry["tool_name"] for entry in result["workflow"]["tool_audit_log"]],
+            ["get_selected_elements", "get_inspection_summary"],
+        )

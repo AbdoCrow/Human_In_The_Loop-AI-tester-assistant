@@ -61,6 +61,18 @@ class VerifiedLocatorRegistryStage2Tests(unittest.TestCase):
         self.assertEqual(registry["E1"]["python_locator"], 'self.page.locator("input[name=\\"email\\"]")')
         self.assertEqual(registry["E1"]["suggested_property"], "email_textbox")
 
+        # Also supports `routes/assistant.py:selected_context()` dict under key `locator`.
+        assistant_ctx_registry = build_verified_locator_registry([
+            {
+                "element_id": "E1",
+                "label": 'textbox "Email"',
+                "role": "textbox",
+                "locator": {"kind": "css", "selector": "#email-input"},
+                "match_count": 1,
+            },
+        ])
+        self.assertEqual(assistant_ctx_registry["E1"]["python_locator"], 'self.page.locator("#email-input")')
+
     def test_rejects_non_unique_bool_or_unverified_elements(self):
         with self.assertRaisesRegex(LocatorRegistryError, "match_count=2"):
             build_verified_locator_registry([
