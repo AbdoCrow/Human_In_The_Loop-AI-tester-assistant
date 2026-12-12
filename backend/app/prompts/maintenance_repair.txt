@@ -1,0 +1,9 @@
+TODO(Member 1): Finalize the Maintenance Repair prompt for minimal POM locator patching.
+
+Required rules to enforce:
+1. Update ONLY the confirmed broken locator properties in the Page Object class and their
+   corresponding entries in `element_bindings`.
+2. Preserve all untouched POM methods, all test functions, and all `expect(...)` assertions.
+3. Never invent locators outside the confirmed rescan candidate evidence.
+4. Summarize each replaced locator and its supporting evidence in `change_summary`.
+5. Return strict JSON matching the `CodeArtifactPayload` schema.

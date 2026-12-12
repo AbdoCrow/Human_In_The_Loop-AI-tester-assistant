@@ -83,6 +83,11 @@ async def call_model(
     validate: Callable[[ResponseModel], None],
     save_usage: Callable[[ModelUsage], None],
 ) -> tuple[ResponseModel, ModelUsage]:
+    # TODO(Member 1): Upgrade for Phase 2 multi-agent support:
+    # 1. Switch to Ollama `/api/chat` with explicit `num_ctx` (`OLLAMA_NUM_CTX`, e.g. 16384).
+    # 2. Accept `agent_role` ("planner" | "coder") and `purpose` to select `PLANNER_MODEL`
+    #    vs. `CODER_MODEL` (falling back to `TEST_CASE_MODEL` when unset).
+    # 3. Fence scraped webpage fields inside `untrusted_page_observations` for prompt-injection defense.
     url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/generate")
     target = urlsplit(url)
     if target.scheme not in ("http", "https") or target.hostname not in ("127.0.0.1", "localhost", "::1"):

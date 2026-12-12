@@ -142,3 +142,9 @@ for step in (design_cases, review_cases):
     builder.add_edge(step.__name__, END)
 builder.add_conditional_edges(START, next_node, {node: node for node, _ in ACTIONS.values()})
 assistant_graph = builder.compile()
+# TODO(Member 1): Extend LangGraph for Phase 2 two-agent orchestration:
+# 1. Upgrade `design_cases` (Planner) to separate `observed_facts`, `confirmed_business_rules`,
+#    and `explicit_assumptions`, plus step-level `element_id` references.
+# 2. Add `generate_code` / `revise_code` (Coder) -> `validate_code` conditional loop
+#    (max 2 automatic self-correction retries on AST/locator errors before human review).
+# 3. Add server-bound read-only tool dispatch node capped at `max_tool_hops = 3`.
