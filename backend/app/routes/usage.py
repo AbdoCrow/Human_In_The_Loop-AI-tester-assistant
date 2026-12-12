@@ -20,6 +20,10 @@ async def get_usage(
             detail="Session not found.",
         )
 
+    # TODO(Member 3): Extend usage reporting for Phase 2 visibility:
+    # - Include `agent_role` and `artifact_version_id` on model call records.
+    # - Return browser/test execution timing statistics in a strictly separate field
+    #   (never blended with model response time).
     return UsageResponse(
         summary=repository.get_usage_summary(session_id, inspection_id),
         calls=repository.list_model_calls(session_id, inspection_id),

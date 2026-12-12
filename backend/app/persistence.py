@@ -69,6 +69,14 @@ CREATE TABLE IF NOT EXISTS assistant_workflows (
     data TEXT NOT NULL,
     PRIMARY KEY (session_id, inspection_id)
 );
+
+-- TODO(Member 3): Add Phase 2 SQLite tables below:
+-- 1. `inspection_snapshots` (frozen immutable evidence copies for plans, code, and maintenance baselines)
+-- 2. `artifact_versions` (immutable version history for `test_plan` and `playwright_code` with approval_status)
+-- 3. `execution_runs` and `execution_case_results` (separate browser execution duration, status, tracebacks, screenshots)
+-- 4. `maintenance_reports` (rescan comparison evidence, ambiguity clarifications, proposed repairs)
+-- Also run a safe startup migration via `PRAGMA table_info(model_calls)` to add `agent_role TEXT`
+-- and `artifact_version_id TEXT` without breaking existing SQLite files.
 """
 
 

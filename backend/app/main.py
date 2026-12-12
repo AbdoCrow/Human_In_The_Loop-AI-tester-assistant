@@ -43,3 +43,8 @@ app.include_router(inspection_router)
 app.include_router(scope_router)
 app.include_router(usage_router)
 app.include_router(assistant_router)
+# TODO(Member 3): Register Phase 2 routers once schemas & stub responses are frozen:
+# - backend.app.routes.code.router
+# - backend.app.routes.executions.router
+# - backend.app.routes.maintenance.router
+# - backend.app.routes.versions.router
