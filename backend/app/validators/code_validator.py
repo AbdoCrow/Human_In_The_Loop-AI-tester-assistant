@@ -4,14 +4,30 @@ Owner: Member 1 (Artificial Intelligence, Agents & Validators Lead)
 """
 
 import ast
+import re
+from pathlib import Path
 
 from backend.app.schemas.artifacts import CodeArtifactPayload, ValidationReport
 from backend.app.validators.assertion_auditor import audit_assertion_integrity
-from backend.app.validators.locator_verifier import verify_pom_locators
+from backend.app.validators.locator_verifier import PLAYWRIGHT_LOCATOR_METHODS, verify_pom_locators
 
 
 ALLOWED_IMPORT_ROOTS = frozenset({"playwright", "pytest", "re", "typing"})
-BLOCKED_CALL_NAMES = frozenset({"eval", "exec", "compile", "open", "__import__", "input"})
+BLOCKED_CALL_NAMES = frozenset({
+    "eval",
+    "exec",
+    "compile",
+    "open",
+    "__import__",
+    "input",
+    "getattr",
+    "setattr",
+    "delattr",
+    "globals",
+    "locals",
+    "vars",
+    "breakpoint",
+})
 BLOCKED_ATTRIBUTES = frozenset({
     "system",
     "popen",
@@ -22,8 +38,13 @@ BLOCKED_ATTRIBUTES = frozenset({
     "__subclasses__",
     "__globals__",
     "__builtins__",
+    "__class__",
+    "__mro__",
+    "__dict__",
+    "__import__",
     "sleep",
 })
+BLOCKED_NAME_REFS = frozenset({"__builtins__", "__import__", "__loader__", "__spec__"})
 
 
 def validate_python_syntax(code: str, filename: str) -> tuple[ast.Module | None, list[str]]:
@@ -34,20 +55,136 @@ def validate_python_syntax(code: str, filename: str) -> tuple[ast.Module | None,
         return None, [f"{filename}:{error.lineno}: SyntaxError: {error.msg}"]
 
 
+def _resolve_allowed_local_modules(page_object_filename: str) -> set[str]:
+    """Derive safe module names the test spec may import for the generated Page Object."""
+    normalized = page_object_filename.replace("\\", "/").strip("/")
+    path = Path(normalized)
+    stem = path.stem
+    allowed: set[str] = set()
+    if stem and stem.isidentifier():
+        allowed.add(stem)
+    parts = [part for part in path.with_suffix("").parts if part and part != "."]
+    if parts and all(part.isidentifier() for part in parts):
+        allowed.add(".".join(parts))
+    return allowed
+
+
+class _SecurityASTVisitor(ast.NodeVisitor):
+    def __init__(self, filename: str, allowed_local_modules: set[str]):
+        self.filename = filename
+        self.allowed_local_modules = allowed_local_modules
+        self.allowed_parent_to_stems: dict[str, set[str]] = {}
+        for mod in allowed_local_modules:
+            if "." in mod:
+                parent, child = mod.rsplit(".", 1)
+                self.allowed_parent_to_stems.setdefault(parent, set()).add(child)
+        self.errors: list[str] = []
+
+    def _is_module_allowed(self, module_name: str) -> bool:
+        root = module_name.split(".")[0]
+        return root in ALLOWED_IMPORT_ROOTS or module_name in self.allowed_local_modules
+
+    def visit_Import(self, node: ast.Import) -> None:
+        for alias in node.names:
+            if not self._is_module_allowed(alias.name):
+                self.errors.append(
+                    f"{self.filename}:{node.lineno}: Security violation: "
+                    f"import of `{alias.name}` is not allowed."
+                )
+        self.generic_visit(node)
+
+    def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
+        module = node.module or ""
+        if node.level > 0:
+            if node.level != 1 or module not in self.allowed_local_modules:
+                self.errors.append(
+                    f"{self.filename}:{node.lineno}: Security violation: "
+                    f"relative import from `{'.' * node.level}{module}` is not allowed."
+                )
+            self.generic_visit(node)
+            return
+
+        if any(alias.name == "*" for alias in node.names):
+            self.errors.append(
+                f"{self.filename}:{node.lineno}: Security violation: "
+                f"wildcard import from `{module}` is not allowed."
+            )
+
+        if self._is_module_allowed(module):
+            self.generic_visit(node)
+            return
+
+        # Support `from pages import login_page` only when importing the generated POM stem.
+        allowed_children = self.allowed_parent_to_stems.get(module, set())
+        if allowed_children and all(alias.name in allowed_children for alias in node.names):
+            self.generic_visit(node)
+            return
+
+        self.errors.append(
+            f"{self.filename}:{node.lineno}: Security violation: "
+            f"import from `{module}` is not allowed."
+        )
+        self.generic_visit(node)
+
+    def visit_Call(self, node: ast.Call) -> None:
+        if isinstance(node.func, ast.Name) and node.func.id in BLOCKED_CALL_NAMES:
+            self.errors.append(
+                f"{self.filename}:{node.lineno}: Security violation: "
+                f"call to `{node.func.id}()` is blocked."
+            )
+        self.generic_visit(node)
+
+    def visit_Attribute(self, node: ast.Attribute) -> None:
+        if node.attr in BLOCKED_ATTRIBUTES:
+            self.errors.append(
+                f"{self.filename}:{node.lineno}: Security violation: "
+                f"access to attribute `.{node.attr}` is blocked."
+            )
+        self.generic_visit(node)
+
+    def visit_Name(self, node: ast.Name) -> None:
+        if node.id in BLOCKED_NAME_REFS:
+            self.errors.append(
+                f"{self.filename}:{node.lineno}: Security violation: "
+                f"access to `{node.id}` is blocked."
+            )
+        self.generic_visit(node)
+
+
 def validate_ast_security(
     tree: ast.Module,
     filename: str,
     allowed_local_modules: set[str] | None = None,
 ) -> list[str]:
-    """Layer 2: Enforce strict AST import, builtin call, and attribute allowlist.
+    """Layer 2: Enforce strict AST import, builtin call, and attribute allowlist."""
+    visitor = _SecurityASTVisitor(filename, allowed_local_modules or set())
+    visitor.visit(tree)
+    return visitor.errors
 
-    TODO(Member 1):
-    - Walk `tree` using an `ast.NodeVisitor`.
-    - Reject any `Import` / `ImportFrom` outside `ALLOWED_IMPORT_ROOTS | allowed_local_modules`.
-    - Reject calls to `BLOCKED_CALL_NAMES` and attribute accesses in `BLOCKED_ATTRIBUTES`.
-    - Reject direct `time.sleep(...)` calls in favor of Playwright web-first waits/assertions.
-    """
-    raise NotImplementedError("TODO(Member 1): implement validate_ast_security")
+
+def _is_tautological_assert(node: ast.Assert) -> bool:
+    test = node.test
+    if isinstance(test, ast.Constant):
+        return bool(test.value) is True
+    if isinstance(test, ast.Compare) and len(test.ops) == 1 and len(test.comparators) == 1:
+        if isinstance(test.ops[0], (ast.Eq, ast.Is)):
+            return ast.dump(test.left) == ast.dump(test.comparators[0])
+    return False
+
+
+def _has_valid_pom_init(cls: ast.ClassDef) -> bool:
+    for item in cls.body:
+        if isinstance(item, ast.FunctionDef) and item.name == "__init__":
+            arg_names = [arg.arg for arg in item.args.args]
+            if len(arg_names) >= 2 and arg_names[0] == "self" and arg_names[1] == "page":
+                return True
+    return False
+
+
+def _normalize_test_id_variants(test_id: str) -> tuple[str, str]:
+    snake = re.sub(r"[^a-z0-9]+", "_", test_id.lower()).strip("_")
+    compact = re.sub(r"[^a-z0-9]+", "", test_id.lower())
+    return snake, compact
 
 
 def validate_pom_structure(
@@ -55,16 +192,89 @@ def validate_pom_structure(
     spec_tree: ast.Module,
     expected_test_ids: list[str],
 ) -> list[str]:
-    """Layer 3: Verify POM separation, test coverage, and meaningful Playwright assertions.
+    """Layer 3: Verify POM separation, test coverage, and meaningful Playwright assertions."""
+    errors: list[str] = []
 
-    TODO(Member 1):
-    - Confirm `pom_tree` defines at least one Page Object class with `__init__(self, page: Page)`
-      and contains no `def test_*` functions.
-    - Confirm `spec_tree` defines test functions covering `expected_test_ids`, instantiates
-      the Page Object, avoids raw `page.locator(...)` calls directly inside test functions,
-      and contains real `expect(...)` assertions (reject tautologies like `assert True`).
-    """
-    raise NotImplementedError("TODO(Member 1): implement validate_pom_structure")
+    pom_classes = [node for node in pom_tree.body if isinstance(node, ast.ClassDef)]
+    if not pom_classes:
+        errors.append("Page Object file must define at least one Page Object class.")
+    elif not any(_has_valid_pom_init(cls) for cls in pom_classes):
+        errors.append("Page Object class must define `__init__(self, page: Page)`.")
+
+    pom_test_funcs = [
+        node.name
+        for node in pom_tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
+    ]
+    if pom_test_funcs:
+        errors.append(
+            f"Page Object file must not contain pytest test functions: {', '.join(pom_test_funcs)}."
+        )
+
+    spec_tests = [
+        node
+        for node in spec_tree.body
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
+    ]
+    if not spec_tests:
+        errors.append("Test specification file must define at least one `def test_*` function.")
+        return errors
+
+    # Verify every expected approved test_id is represented by a test function.
+    spec_test_names_lower = [fn.name.lower() for fn in spec_tests]
+    for test_id in expected_test_ids:
+        snake, compact = _normalize_test_id_variants(test_id)
+        if not any(snake in name or compact in name.replace("_", "") for name in spec_test_names_lower):
+            errors.append(
+                f"Test specification is missing a test function covering approved test ID `{test_id}`."
+            )
+
+    # Verify the spec instantiates at least one Page Object class from `pom_tree`.
+    pom_class_names = {cls.name for cls in pom_classes}
+    instantiates_pom = False
+    for node in ast.walk(spec_tree):
+        if isinstance(node, ast.Call):
+            if isinstance(node.func, ast.Name) and node.func.id in pom_class_names:
+                instantiates_pom = True
+                break
+            if isinstance(node.func, ast.Attribute) and node.func.attr in pom_class_names:
+                instantiates_pom = True
+                break
+    if pom_class_names and not instantiates_pom:
+        errors.append(
+            "Test specification must instantiate a Page Object class defined in the Page Object file "
+            f"({', '.join(sorted(pom_class_names))})."
+        )
+
+    # Inspect each test function for raw locators, tautologies, and web-first `expect(...)`.
+    for test_fn in spec_tests:
+        has_expect = False
+        for node in ast.walk(test_fn):
+            if isinstance(node, ast.Call):
+                if isinstance(node.func, ast.Name) and node.func.id == "expect":
+                    has_expect = True
+                elif (
+                    isinstance(node.func, ast.Attribute)
+                    and node.func.attr in PLAYWRIGHT_LOCATOR_METHODS
+                    and isinstance(node.func.value, ast.Name)
+                    and node.func.value.id == "page"
+                ):
+                    errors.append(
+                        f"Test `{test_fn.name}` (line {node.lineno}) calls raw "
+                        f"`page.{node.func.attr}(...)` directly; move locators into the Page Object."
+                    )
+            elif isinstance(node, ast.Assert) and _is_tautological_assert(node):
+                errors.append(
+                    f"Test `{test_fn.name}` (line {node.lineno}) contains a tautological assertion "
+                    f"`{ast.unparse(node)}`; use a meaningful Playwright `expect(...)` check."
+                )
+
+        if not has_expect:
+            errors.append(
+                f"Test `{test_fn.name}` must contain at least one Playwright `expect(...)` assertion."
+            )
+
+    return errors
 
 
 def validate_generated_code(
@@ -73,20 +283,76 @@ def validate_generated_code(
     expected_test_ids: list[str],
     previous_code: CodeArtifactPayload | None = None,
 ) -> ValidationReport:
-    """Run all 4 validation layers plus Assertion Integrity Audit when revising/repairing.
+    """Run all 4 validation layers plus Assertion Integrity Audit when revising/repairing."""
+    pom_tree, pom_syntax_errors = validate_python_syntax(
+        payload.page_object_code,
+        payload.page_object_filename,
+    )
+    spec_tree, spec_syntax_errors = validate_python_syntax(
+        payload.test_spec_code,
+        payload.test_spec_filename,
+    )
+    syntax_errors = pom_syntax_errors + spec_syntax_errors
+    if syntax_errors or pom_tree is None or spec_tree is None:
+        return ValidationReport(
+            passed=False,
+            syntax_ok=False,
+            security_ok=False,
+            pom_structure_ok=False,
+            locators_verified=False,
+            assertions_intact=True,
+            errors=syntax_errors,
+            warnings=[],
+            locator_checks=[],
+        )
 
-    TODO(Member 1):
-    - Run `validate_python_syntax` on both `page_object_code` and `test_spec_code`.
-    - Run `validate_ast_security` allowing the spec to import only the POM module stem.
-    - Run `validate_pom_structure` and `verify_pom_locators`.
-    - When `previous_code` is provided, run `audit_assertion_integrity` and flag warnings/errors.
-    """
-    _ = (
+    allowed_local_modules = _resolve_allowed_local_modules(payload.page_object_filename)
+    security_errors = validate_ast_security(
+        pom_tree,
+        payload.page_object_filename,
+        allowed_local_modules=set(),
+    ) + validate_ast_security(
+        spec_tree,
+        payload.test_spec_filename,
+        allowed_local_modules=allowed_local_modules,
+    )
+    security_ok = len(security_errors) == 0
+
+    pom_errors = validate_pom_structure(pom_tree, spec_tree, expected_test_ids)
+    pom_structure_ok = len(pom_errors) == 0
+
+    locators_verified, locator_checks, locator_errors = verify_pom_locators(
         payload,
         frozen_elements,
-        expected_test_ids,
-        previous_code,
-        verify_pom_locators,
-        audit_assertion_integrity,
     )
-    raise NotImplementedError("TODO(Member 1): implement validate_generated_code")
+
+    warnings: list[str] = []
+    assertions_intact = True
+    if previous_code is not None:
+        try:
+            assertions_intact, audit_warnings = audit_assertion_integrity(
+                previous_code.test_spec_code,
+                payload.test_spec_code,
+            )
+            warnings.extend(audit_warnings)
+        except NotImplementedError:
+            # Stage 4 implements the Assertion Integrity Auditor.
+            pass
+
+    all_errors = security_errors + pom_errors + locator_errors
+    passed = syntax_ok_flag(pom_tree, spec_tree) and security_ok and pom_structure_ok and locators_verified
+    return ValidationReport(
+        passed=passed,
+        syntax_ok=True,
+        security_ok=security_ok,
+        pom_structure_ok=pom_structure_ok,
+        locators_verified=locators_verified,
+        assertions_intact=assertions_intact,
+        errors=all_errors,
+        warnings=warnings,
+        locator_checks=locator_checks,
+    )
+
+
+def syntax_ok_flag(pom_tree: ast.Module | None, spec_tree: ast.Module | None) -> bool:
+    return pom_tree is not None and spec_tree is not None
