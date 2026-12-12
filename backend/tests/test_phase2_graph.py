@@ -1,0 +1,249 @@
+import asyncio
+import unittest
+from unittest.mock import patch
+
+from backend.app.agents.code_graph import MAX_CODER_RETRIES, run_code_workflow
+from backend.app.agents.tools import (
+    MAX_TOOL_HOPS,
+    ScopedToolDispatcher,
+    ToolAccessError,
+    ToolContext,
+    ToolLimitError,
+)
+from backend.app.schemas.artifacts import CodeArtifactPayload
+from backend.app.schemas.maintenance import CandidateEvidence, LocatorDiffItem
+from backend.app.schemas.model_usage import ModelUsage
+from backend.app.workflow import code_generation_graph
+
+
+FROZEN_ELEMENTS = [
+    {
+        "element_id": "E1",
+        "label": 'textbox "Email"',
+        "role": "textbox",
+        "locator_strategy": {"kind": "testid", "value": "login-email"},
+        "match_count": 1,
+    },
+    {
+        "element_id": "E2",
+        "label": 'button "Sign In"',
+        "role": "button",
+        "locator_strategy": {"kind": "role", "role": "button", "name": "Sign In"},
+        "match_count": 1,
+    },
+]
+
+VALID_ARTIFACT = CodeArtifactPayload(
+    page_object_filename="pages/login_page.py",
+    page_object_code=(
+        "from playwright.sync_api import Page\n\n"
+        "class LoginPage:\n"
+        "    def __init__(self, page: Page) -> None:\n"
+        "        self.page = page\n"
+        '        self.email_textbox = self.page.get_by_test_id("login-email")\n'
+        '        self.sign_in_button = self.page.get_by_role("button", name="Sign In", exact=True)\n'
+    ),
+    test_spec_filename="tests/test_login.py",
+    test_spec_code=(
+        "from playwright.sync_api import Page, expect\n"
+        "from pages.login_page import LoginPage\n\n"
+        "def test_tc_001_email(page: Page) -> None:\n"
+        "    lp = LoginPage(page)\n"
+        '    expect(lp.email_textbox).to_have_value("")\n'
+    ),
+    element_bindings={"email_textbox": "E1", "sign_in_button": "E2"},
+    change_summary="Valid POM",
+)
+
+BAD_LOCATOR_ARTIFACT = VALID_ARTIFACT.model_copy(
+    update={
+        "page_object_code": VALID_ARTIFACT.page_object_code.replace(
+            'get_by_test_id("login-email")',
+            'locator("#hallucinated")',
+        )
+    }
+)
+
+
+def _fake_usage(attempt: int) -> ModelUsage:
+    return ModelUsage(model="qwen3:8b", provider="Ollama", total_tokens=100 * attempt, response_time_ms=50.0)
+
+
+class CodeGraphStage7Tests(unittest.TestCase):
+    def test_valid_first_attempt_completes_without_retries(self):
+        saved_usages: list[ModelUsage] = []
+
+        async def fake_generate(**kwargs):
+            kwargs["save_usage"](_fake_usage(1))
+            return VALID_ARTIFACT
+
+        with patch("backend.app.agents.code_graph.generate_pom_code", side_effect=fake_generate):
+            result = asyncio.run(
+                run_code_workflow(
+                    mode="generate",
+                    target_url="http://127.0.0.1:8080/v1/",
+                    frozen_elements=FROZEN_ELEMENTS,
+                    expected_test_ids=["TC-001"],
+                    approved_cases=[{"test_id": "TC-001", "element_ids": ["E1", "E2"]}],
+                    save_usage=saved_usages.append,
+                )
+            )
+
+        self.assertIsNotNone(code_generation_graph)
+        self.assertTrue(result.validation.passed)
+        self.assertEqual(result.attempts, 1)
+        self.assertEqual(len(result.usages), 1)
+        self.assertEqual(len(saved_usages), 1)
+
+    def test_self_corrects_on_retry_and_passes_prior_errors(self):
+        seen_errors: list[list[str] | None] = []
+        saved_usages: list[ModelUsage] = []
+
+        async def fake_generate(**kwargs):
+            seen_errors.append(kwargs.get("validation_errors"))
+            attempt = len(seen_errors)
+            kwargs["save_usage"](_fake_usage(attempt))
+            return BAD_LOCATOR_ARTIFACT if attempt == 1 else VALID_ARTIFACT
+
+        with patch("backend.app.agents.code_graph.generate_pom_code", side_effect=fake_generate):
+            result = asyncio.run(
+                run_code_workflow(
+                    mode="generate",
+                    target_url="http://127.0.0.1:8080/v1/",
+                    frozen_elements=FROZEN_ELEMENTS,
+                    expected_test_ids=["TC-001"],
+                    approved_cases=[{"test_id": "TC-001", "element_ids": ["E1", "E2"]}],
+                    save_usage=saved_usages.append,
+                )
+            )
+
+        self.assertTrue(result.validation.passed)
+        self.assertEqual(result.attempts, 2)
+        self.assertIsNone(seen_errors[0])
+        self.assertTrue(any("Locator mismatch" in err for err in (seen_errors[1] or [])))
+        self.assertEqual(len(saved_usages), 2)
+
+    def test_stops_after_max_retries_on_persistent_failure(self):
+        calls = 0
+
+        async def always_bad(**kwargs):
+            nonlocal calls
+            calls += 1
+            kwargs["save_usage"](_fake_usage(calls))
+            return BAD_LOCATOR_ARTIFACT
+
+        with patch("backend.app.agents.code_graph.generate_pom_code", side_effect=always_bad):
+            result = asyncio.run(
+                run_code_workflow(
+                    mode="generate",
+                    target_url="http://127.0.0.1:8080/v1/",
+                    frozen_elements=FROZEN_ELEMENTS,
+                    expected_test_ids=["TC-001"],
+                )
+            )
+
+        self.assertFalse(result.validation.passed)
+        self.assertEqual(result.attempts, MAX_CODER_RETRIES + 1)
+        self.assertEqual(len(result.usages), MAX_CODER_RETRIES + 1)
+
+    def test_repair_mode_enforces_strict_assertions_and_retries_weakened_patch(self):
+        rescan_elements = [
+            {
+                "element_id": "E10",
+                "label": 'textbox "Email"',
+                "role": "textbox",
+                "locator_strategy": {"kind": "testid", "value": "account-email-field"},
+                "match_count": 1,
+            },
+            FROZEN_ELEMENTS[1],
+        ]
+        change = LocatorDiffItem(
+            baseline_element_id="E1",
+            pom_property_name="email_textbox",
+            old_label='textbox "Email"',
+            old_locator='self.page.get_by_test_id("login-email")',
+            affected_test_ids=["TC-001"],
+            status="locator_changed_clear",
+            recommended_candidate=CandidateEvidence(
+                rescan_element_id="E10",
+                label='textbox "Email"',
+                match_count=1,
+                total_score=0.92,
+            ),
+        )
+        repaired_pom = VALID_ARTIFACT.page_object_code.replace("login-email", "account-email-field")
+        weakened_repair = VALID_ARTIFACT.model_copy(
+            update={
+                "page_object_code": repaired_pom,
+                "test_spec_code": VALID_ARTIFACT.test_spec_code.replace('to_have_value("")', "to_be_visible()"),
+                "element_bindings": {"email_textbox": "E10", "sign_in_button": "E2"},
+            }
+        )
+        clean_repair = weakened_repair.model_copy(update={"test_spec_code": VALID_ARTIFACT.test_spec_code})
+
+        attempts = 0
+
+        async def fake_repair(**kwargs):
+            nonlocal attempts
+            attempts += 1
+            kwargs["save_usage"](_fake_usage(attempts))
+            return weakened_repair if attempts == 1 else clean_repair
+
+        with patch("backend.app.agents.code_graph.propose_maintenance_repair", side_effect=fake_repair):
+            result = asyncio.run(
+                run_code_workflow(
+                    mode="repair",
+                    target_url="http://127.0.0.1:8080/v2/",
+                    frozen_elements=rescan_elements,
+                    expected_test_ids=["TC-001"],
+                    current_code=VALID_ARTIFACT,
+                    confirmed_changes=[change],
+                )
+            )
+
+        self.assertTrue(result.validation.passed)
+        self.assertTrue(result.validation.assertions_intact)
+        self.assertEqual(result.attempts, 2)
+
+
+class ScopedToolsStage7Tests(unittest.TestCase):
+    def _context(self) -> ToolContext:
+        return ToolContext(
+            session_id="sess-1",
+            inspection_id="insp-1",
+            url="http://127.0.0.1:8080/v1/",
+            captured_at="2026-12-13T00:00:00Z",
+            frozen_elements=tuple(FROZEN_ELEMENTS),
+            selected_element_ids=("E1",),
+            has_newer_inspection=True,
+            latest_execution_result={"run_id": "run-1", "status": "failed"},
+        )
+
+    def test_planner_and_coder_role_allowlists_and_scope_isolation(self):
+        planner = ScopedToolDispatcher(context=self._context(), agent_role="planner")
+        selected = planner.call("get_selected_elements")
+        self.assertEqual([e["element_id"] for e in selected["elements"]], ["E1"])
+        summary = planner.call("get_inspection_summary")
+        self.assertTrue(summary["has_newer_inspection"])
+        self.assertEqual(summary["observed_count"], 2)
+
+        with self.assertRaises(ToolAccessError):
+            planner.call("get_latest_execution_result")
+
+        coder = ScopedToolDispatcher(context=self._context(), agent_role="coder")
+        locators = coder.call("get_verified_locator_map")
+        self.assertEqual(list(locators["verified_locator_registry"].keys()), ["E1"])
+        latest = coder.call("get_latest_execution_result")
+        self.assertEqual(latest["execution"]["run_id"], "run-1")
+
+    def test_rejects_model_supplied_args_and_enforces_max_tool_hops(self):
+        coder = ScopedToolDispatcher(context=self._context(), agent_role="coder")
+        with self.assertRaises(ToolAccessError):
+            coder.call("get_selected_elements", arguments={"session_id": "other-session"})
+
+        for _ in range(MAX_TOOL_HOPS):
+            coder.call("get_selected_elements")
+        with self.assertRaises(ToolLimitError):
+            coder.call("get_selected_elements")
+        self.assertEqual(coder.hops_used, MAX_TOOL_HOPS)
+        self.assertEqual(coder.audit_log[-1].status, "limit_exceeded")
