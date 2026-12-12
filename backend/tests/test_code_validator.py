@@ -206,3 +206,45 @@ def test_tc_001_dup(page: Page) -> None:
             report = validate_generated_code(payload, FROZEN_ELEMENTS, ["TC-001"])
             self.assertFalse(report.security_ok, f"Expected filename rejection for {(bad_po, bad_spec)}")
             self.assertFalse(report.passed)
+
+    def test_layer3_and_layer4_block_smuggled_locators_bad_matchers_dropped_attrs_and_stem_imports(self):
+        # 1. Spec calling `login_page.page.locator(...)` and JS `.to_contain(...)` (seen live).
+        live_spec_bug = VALID_SPEC.replace(
+            "expect(login_page.sign_in_button).to_be_visible()",
+            'err = login_page.page.locator("#error-message").text_content()\n'
+            '    expect(err).to_contain("Invalid")',
+        )
+        rep = validate_generated_code(make_payload(spec=live_spec_bug), FROZEN_ELEMENTS, ["TC-001"])
+        self.assertFalse(rep.passed)
+        self.assertFalse(rep.pom_structure_ok)
+        self.assertTrue(any("login_page.page.locator" in e for e in rep.errors))
+        self.assertTrue(any("unsupported Playwright assertion matcher" in e for e in rep.errors))
+
+        # 2. POM smuggling locators via `page` param, alias, chained `.locator`, or legacy `self.page.click`.
+        for extra in (
+            '        self.ghost = page.locator("#ghost")\n',
+            '    def s(self):\n        p = self.page\n        p.locator("#ghost").click()\n',
+            '    def s(self):\n        self.email_input.locator("#ghost").click()\n',
+            '    def s(self):\n        self.page.click("#ghost")\n',
+        ):
+            pom = VALID_POM + extra if extra.startswith("    def") else VALID_POM.replace(
+                'self.sign_in_button = self.page.get_by_role("button", name="Sign In", exact=True)\n',
+                'self.sign_in_button = self.page.get_by_role("button", name="Sign In", exact=True)\n' + extra,
+            )
+            r = validate_generated_code(make_payload(pom=pom), FROZEN_ELEMENTS, ["TC-001"])
+            self.assertFalse(r.locators_verified, f"Expected locator rejection for {extra!r}")
+
+        # 3. Undefined `self.<attr>` in POM method + dropped binding during strict repair.
+        broken_pom = VALID_POM.replace('        self.email_input: Locator = self.page.get_by_test_id("login-email")\n', "")
+        repaired = make_payload(pom=broken_pom, bindings={"sign_in_button": "E2"})
+        r_repair = validate_generated_code(
+            repaired, FROZEN_ELEMENTS, ["TC-001"], previous_code=make_payload(), strict_assertions=True
+        )
+        self.assertFalse(r_repair.passed)
+        self.assertTrue(any("undefined attribute `self.email_input`" in e for e in r_repair.errors))
+        self.assertTrue(any("dropped existing Page Object locator binding" in e for e in r_repair.errors))
+
+        # 4. Bare stem import `from login_page import LoginPage` rejected for `pages/login_page.py`.
+        stem_spec = VALID_SPEC.replace("from pages.login_page import LoginPage", "from login_page import LoginPage")
+        r_stem = validate_generated_code(make_payload(spec=stem_spec), FROZEN_ELEMENTS, ["TC-001"])
+        self.assertFalse(r_stem.security_ok)

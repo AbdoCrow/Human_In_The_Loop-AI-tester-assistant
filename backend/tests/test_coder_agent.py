@@ -179,6 +179,43 @@ class CoderAgentStage6Tests(unittest.TestCase):
             'self.page.get_by_test_id("account-email-field")',
         )
 
+        # Unchanged properties whose rescan IDs shifted (e.g. demo_site/v1 -> v2) must be preserved.
+        two_prop_artifact = SAMPLE_ARTIFACT.model_copy(
+            update={
+                "page_object_code": (
+                    SAMPLE_ARTIFACT.page_object_code
+                    + '        self.sign_in_button = self.page.get_by_role("button", name="Sign In", exact=True)\n'
+                ),
+                "element_bindings": {"email_textbox": "E1", "sign_in_button": "E2"},
+            }
+        )
+        rescan_with_shifted_unchanged = [
+            rescan_elements[0],
+            {
+                "element_id": "E11",
+                "label": 'button "Sign In"',
+                "role": "button",
+                "locator_strategy": {"kind": "role", "role": "button", "name": "Sign In"},
+                "match_count": 1,
+            },
+        ]
+        with patch(
+            "backend.app.agents.coder.call_model",
+            new=AsyncMock(return_value=(two_prop_artifact, FAKE_USAGE)),
+        ) as mocked2:
+            asyncio.run(
+                propose_maintenance_repair(
+                    current_code=two_prop_artifact,
+                    confirmed_changes=[change],
+                    rescan_elements=rescan_with_shifted_unchanged,
+                    target_url="http://127.0.0.1:8080/v2/",
+                )
+            )
+        unchanged = mocked2.await_args.args[1]["unchanged_bindings"]
+        self.assertEqual(len(unchanged), 1)
+        self.assertEqual(unchanged[0]["pom_property_name"], "sign_in_button")
+        self.assertEqual(unchanged[0]["rescan_element_id"], "E11")
+
         # Missing candidate must be rejected cleanly before calling any model.
         missing_candidate = change.model_copy(update={"recommended_candidate": None})
         with self.assertRaisesRegex(ValueError, "missing a recommended replacement"):

@@ -8,6 +8,9 @@ SECURITY & GROUNDING RULES:
 STRICT MINIMAL-DIFF & INTENT-PRESERVATION RULES:
 - Modify ONLY the affected locator property assignments in `page_object_code.__init__` and their
   corresponding `element_bindings` entries (mapping each property to its `new_element_id`).
+- Keep EVERY property listed in `unchanged_bindings` in `page_object_code.__init__` and
+  `element_bindings` (using its `rescan_element_id` and `python_locator`); NEVER delete
+  unchanged Page Object properties.
 - Keep `page_object_filename`, `test_spec_filename`, all untouched Page Object methods,
   all test function names, and EVERY `expect(...)` assertion and expected value in
   `test_spec_code` completely unchanged so original test intent is 100% preserved.

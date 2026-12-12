@@ -25,7 +25,69 @@ PLAYWRIGHT_LOCATOR_METHODS = frozenset({
     "get_by_title",
     "query_selector",
     "query_selector_all",
+    "frame_locator",
 })
+
+LEGACY_PAGE_SELECTOR_METHODS = frozenset({
+    "click",
+    "dblclick",
+    "fill",
+    "type",
+    "press",
+    "check",
+    "uncheck",
+    "select_option",
+    "hover",
+    "focus",
+    "tap",
+    "wait_for_selector",
+    "text_content",
+    "inner_text",
+    "inner_html",
+    "get_attribute",
+    "is_visible",
+    "is_hidden",
+    "is_enabled",
+    "is_disabled",
+    "is_checked",
+    "input_value",
+})
+
+
+def collect_page_aliases(func: ast.FunctionDef | ast.AsyncFunctionDef) -> set[str]:
+    """Collect local variable names referring to a Playwright `Page` inside `func`."""
+    aliases: set[str] = {"page"}
+    for arg in (*func.args.posonlyargs, *func.args.args, *func.args.kwonlyargs):
+        ann = arg.annotation
+        if (isinstance(ann, ast.Name) and ann.id == "Page") or (
+            isinstance(ann, ast.Attribute) and ann.attr == "Page"
+        ):
+            aliases.add(arg.arg)
+
+    changed = True
+    while changed:
+        changed = False
+        for node in ast.walk(func):
+            target: ast.AST | None = None
+            value: ast.AST | None = None
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target, value = node.targets[0], node.value
+            elif isinstance(node, ast.AnnAssign):
+                target, value = node.target, node.value
+            if isinstance(target, ast.Name) and value is not None and is_page_receiver(value, aliases):
+                if target.id not in aliases:
+                    aliases.add(target.id)
+                    changed = True
+    return aliases
+
+
+def is_page_receiver(node: ast.AST, page_aliases: set[str]) -> bool:
+    """Return True when `node` refers to `page`, `<obj>.page`, or an aliased Page variable."""
+    if isinstance(node, ast.Name):
+        return node.id in page_aliases
+    if isinstance(node, ast.Attribute):
+        return node.attr == "page"
+    return False
 
 
 def _is_self_page_locator_call(node: ast.AST) -> bool:
@@ -80,17 +142,84 @@ def _extract_pom_locators(tree: ast.Module) -> tuple[dict[str, str], list[str]]:
                         bound_locators[prop_name] = ast.unparse(value_node)
                         bound_call_ids.add(id(value_node))
 
-    # Flag any `self.page.<locator_method>(...)` call outside bound `__init__` attributes
-    # so hallucinated selectors cannot be smuggled inside helper methods.
+    # Flag ANY Playwright locator call outside bound `__init__` attributes (including via
+    # `page` param, local aliases, or chained `.locator(...)` on verified locators), plus
+    # legacy selector-taking Page methods like `self.page.click("#raw")`.
     for subnode in ast.walk(tree):
-        if _is_self_page_locator_call(subnode) and id(subnode) not in bound_call_ids:
+        if (
+            isinstance(subnode, ast.Call)
+            and isinstance(subnode.func, ast.Attribute)
+            and subnode.func.attr in PLAYWRIGHT_LOCATOR_METHODS
+            and id(subnode) not in bound_call_ids
+        ):
             stray_errors.append(
                 f"Line {getattr(subnode, 'lineno', '?')}: Unbound Playwright locator call "
                 f"`{ast.unparse(subnode)}` must be assigned to `self.<property>` in `__init__` "
                 "and declared in `element_bindings`."
             )
 
+    for node in ast.walk(tree):
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        page_aliases = collect_page_aliases(node)
+        for subnode in ast.walk(node):
+            if (
+                isinstance(subnode, ast.Call)
+                and isinstance(subnode.func, ast.Attribute)
+                and subnode.func.attr in LEGACY_PAGE_SELECTOR_METHODS
+                and is_page_receiver(subnode.func.value, page_aliases)
+            ):
+                stray_errors.append(
+                    f"Line {getattr(subnode, 'lineno', '?')}: Legacy raw-selector Page call "
+                    f"`{ast.unparse(subnode.func)}(...)` is disallowed; use a verified Locator "
+                    "attribute defined in `__init__`."
+                )
+
     return bound_locators, stray_errors
+
+
+def _check_pom_self_attributes(tree: ast.Module) -> list[str]:
+    """Ensure POM methods never reference undefined `self.<attr>` properties (e.g. dropped in repair)."""
+    errors: list[str] = []
+    for cls in tree.body:
+        if not isinstance(cls, ast.ClassDef) or cls.bases:
+            continue
+        defined: set[str] = set()
+        for item in cls.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                defined.add(item.name)
+                if item.name == "__init__":
+                    for sub in ast.walk(item):
+                        if (
+                            isinstance(sub, ast.Attribute)
+                            and isinstance(sub.ctx, ast.Store)
+                            and isinstance(sub.value, ast.Name)
+                            and sub.value.id == "self"
+                        ):
+                            defined.add(sub.attr)
+            elif isinstance(item, ast.Assign):
+                for tgt in item.targets:
+                    if isinstance(tgt, ast.Name):
+                        defined.add(tgt.id)
+            elif isinstance(item, ast.AnnAssign) and isinstance(item.target, ast.Name):
+                defined.add(item.target.id)
+
+        for item in cls.body:
+            if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) or item.name == "__init__":
+                continue
+            for sub in ast.walk(item):
+                if (
+                    isinstance(sub, ast.Attribute)
+                    and isinstance(sub.ctx, ast.Load)
+                    and isinstance(sub.value, ast.Name)
+                    and sub.value.id == "self"
+                    and sub.attr not in defined
+                ):
+                    errors.append(
+                        f"Line {getattr(sub, 'lineno', '?')}: POM method `{cls.name}.{item.name}` "
+                        f"references undefined attribute `self.{sub.attr}`."
+                    )
+    return errors
 
 
 def verify_pom_locators(
@@ -114,7 +243,7 @@ def verify_pom_locators(
     }
 
     pom_locators, stray_errors = _extract_pom_locators(pom_tree)
-    errors: list[str] = list(stray_errors)
+    errors: list[str] = list(stray_errors) + _check_pom_self_attributes(pom_tree)
     checks: list[LocatorCheckResult] = []
 
     if not pom_locators:

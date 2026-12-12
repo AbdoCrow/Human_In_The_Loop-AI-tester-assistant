@@ -6,6 +6,7 @@ re-exported here so existing imports remain stable.
 Owner: Member 1 (Artificial Intelligence, Agents & Validators Lead)
 """
 
+import ast
 import json
 from collections.abc import Callable
 from pathlib import Path
@@ -26,6 +27,7 @@ from backend.app.schemas.artifacts import CodeArtifactPayload
 from backend.app.schemas.maintenance import LocatorDiffItem
 from backend.app.schemas.model_usage import ModelUsage
 from backend.app.validators.code_validator import validate_safe_artifact_filename
+from backend.app.validators.locator_verifier import _extract_pom_locators
 
 
 PROMPTS_DIR = Path(__file__).resolve().parents[1] / "prompts"
@@ -203,7 +205,59 @@ async def propose_maintenance_repair(
         )
 
     replacement_ids = [item.recommended_candidate.rescan_element_id for item in confirmed_changes if item.recommended_candidate]
-    rescan_registry = build_verified_locator_registry(rescan_elements, selected_ids=replacement_ids)
+    replacement_registry = build_verified_locator_registry(rescan_elements, selected_ids=replacement_ids)
+
+    # Also compile all other unique verified rescan elements so unchanged POM bindings stay grounded
+    # even when a rescan against a new URL (e.g. demo_site/v2) assigns new element_ids.
+    valid_rescan_ids = list(
+        dict.fromkeys([
+            *replacement_ids,
+            *[
+                str(el["element_id"])
+                for el in rescan_elements
+                if isinstance(el, dict)
+                and isinstance(el.get("element_id"), str)
+                and el["element_id"].strip()
+                and not isinstance(el.get("match_count"), bool)
+                and el.get("match_count") == 1
+                and extract_locator_strategy(el) is not None
+            ],
+        ])
+    )
+    rescan_registry = build_verified_locator_registry(rescan_elements, selected_ids=valid_rescan_ids)
+
+    try:
+        current_locators, _ = _extract_pom_locators(ast.parse(current_code.page_object_code))
+    except SyntaxError:
+        current_locators = {}
+
+    locator_to_rescan_ids: dict[str, list[str]] = {}
+    for eid, entry in rescan_registry.items():
+        canon = canonicalize_python_locator(str(entry["python_locator"]))
+        locator_to_rescan_ids.setdefault(canon, []).append(eid)
+
+    changed_props = {item.pom_property_name for item in confirmed_changes}
+    unchanged_bindings: list[dict[str, object]] = []
+    for prop_name, old_eid in current_code.element_bindings.items():
+        if prop_name in changed_props:
+            continue
+        matched_eid = old_eid if old_eid in rescan_registry else None
+        if matched_eid is None and prop_name in current_locators:
+            try:
+                canon_current = canonicalize_python_locator(current_locators[prop_name])
+                matches = locator_to_rescan_ids.get(canon_current, [])
+                if len(matches) == 1:
+                    matched_eid = matches[0]
+            except LocatorRegistryError:
+                pass
+        if matched_eid is not None:
+            unchanged_bindings.append({
+                "pom_property_name": prop_name,
+                "old_element_id": old_eid,
+                "rescan_element_id": matched_eid,
+                "python_locator": rescan_registry[matched_eid]["python_locator"],
+            })
+
     locator_replacements = [
         {
             "pom_property_name": item.pom_property_name,
@@ -211,7 +265,7 @@ async def propose_maintenance_repair(
             "old_locator": item.old_locator,
             "affected_test_ids": item.affected_test_ids,
             "new_element_id": item.recommended_candidate.rescan_element_id,
-            "new_python_locator": rescan_registry[item.recommended_candidate.rescan_element_id]["python_locator"],
+            "new_python_locator": replacement_registry[item.recommended_candidate.rescan_element_id]["python_locator"],
             "evidence_notes": item.recommended_candidate.evidence_notes,
         }
         for item in confirmed_changes
@@ -220,6 +274,7 @@ async def propose_maintenance_repair(
     prompt_payload: dict[str, object] = {
         "current_code": current_code.model_dump(),
         "locator_replacements": locator_replacements,
+        "unchanged_bindings": unchanged_bindings,
         **_fence_registry(target_url, rescan_registry),
     }
     return await _call_coder(

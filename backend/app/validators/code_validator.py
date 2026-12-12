@@ -8,8 +8,18 @@ import re
 from pathlib import Path
 
 from backend.app.schemas.artifacts import CodeArtifactPayload, ValidationReport
-from backend.app.validators.assertion_auditor import audit_assertion_integrity
-from backend.app.validators.locator_verifier import PLAYWRIGHT_LOCATOR_METHODS, verify_pom_locators
+from backend.app.validators.assertion_auditor import (
+    MATCHER_STRENGTH,
+    _iter_test_functions,
+    audit_assertion_integrity,
+)
+from backend.app.validators.locator_verifier import (
+    LEGACY_PAGE_SELECTOR_METHODS,
+    PLAYWRIGHT_LOCATOR_METHODS,
+    collect_page_aliases,
+    is_page_receiver,
+    verify_pom_locators,
+)
 
 
 ALLOWED_IMPORT_ROOTS = frozenset({"playwright", "pytest", "re", "typing"})
@@ -114,17 +124,13 @@ def validate_python_syntax(code: str, filename: str) -> tuple[ast.Module | None,
 
 
 def _resolve_allowed_local_modules(page_object_filename: str) -> set[str]:
-    """Derive safe module names the test spec may import for the generated Page Object."""
+    """Derive the exact importable module path for the generated Page Object file."""
     normalized = page_object_filename.replace("\\", "/").strip("/")
     path = Path(normalized)
-    stem = path.stem
-    allowed: set[str] = set()
-    if stem and stem.isidentifier():
-        allowed.add(stem)
     parts = [part for part in path.with_suffix("").parts if part and part != "."]
     if parts and all(part.isidentifier() for part in parts):
-        allowed.add(".".join(parts))
-    return allowed
+        return {".".join(parts)}
+    return set()
 
 
 class _SecurityASTVisitor(ast.NodeVisitor):
@@ -291,11 +297,8 @@ def validate_pom_structure(
             f"Page Object file must not contain pytest test functions: {', '.join(pom_test_funcs)}."
         )
 
-    spec_tests = [
-        node
-        for node in spec_tree.body
-        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and node.name.startswith("test_")
-    ]
+    spec_test_map = _iter_test_functions(spec_tree)
+    spec_tests = list(spec_test_map.values())
     if not spec_tests:
         errors.append("Test specification file must define at least one `def test_*` function.")
         return errors
@@ -326,32 +329,61 @@ def validate_pom_structure(
             f"({', '.join(sorted(pom_class_names))})."
         )
 
-    # Inspect each test function for raw locators, tautologies, and web-first `expect(...)`.
+    # Inspect each test function for raw locators, tautologies, and valid web-first `expect(...)`.
     for test_fn in spec_tests:
-        has_expect = False
+        has_valid_expect = False
+        page_aliases = collect_page_aliases(test_fn)
         for node in ast.walk(test_fn):
             if isinstance(node, ast.Call):
-                if isinstance(node.func, ast.Name) and node.func.id == "expect":
-                    has_expect = True
-                elif (
-                    isinstance(node.func, ast.Attribute)
-                    and node.func.attr in PLAYWRIGHT_LOCATOR_METHODS
-                    and isinstance(node.func.value, ast.Name)
-                    and node.func.value.id == "page"
-                ):
-                    errors.append(
-                        f"Test `{test_fn.name}` (line {node.lineno}) calls raw "
-                        f"`page.{node.func.attr}(...)` directly; move locators into the Page Object."
-                    )
+                if isinstance(node.func, ast.Attribute):
+                    attr = node.func.attr
+                    owner = node.func.value
+                    # Check `expect(...).[not_]to_*(...)` for real Python Playwright matchers.
+                    is_expect_chain = False
+                    base_matcher: str | None = None
+                    if (
+                        isinstance(owner, ast.Attribute)
+                        and owner.attr == "not_"
+                        and isinstance(owner.value, ast.Call)
+                        and isinstance(owner.value.func, ast.Name)
+                        and owner.value.func.id == "expect"
+                    ):
+                        is_expect_chain, base_matcher = True, attr
+                    elif (
+                        isinstance(owner, ast.Call)
+                        and isinstance(owner.func, ast.Name)
+                        and owner.func.id == "expect"
+                    ):
+                        is_expect_chain = True
+                        base_matcher = attr.removeprefix("not_") if attr.startswith("not_to_") else attr
+
+                    if is_expect_chain:
+                        if base_matcher in MATCHER_STRENGTH:
+                            has_valid_expect = True
+                        else:
+                            errors.append(
+                                f"Test `{test_fn.name}` (line {node.lineno}) uses unsupported Playwright "
+                                f"assertion matcher `.{attr}(...)`; use a Python Playwright web-first matcher."
+                            )
+                    elif attr in PLAYWRIGHT_LOCATOR_METHODS:
+                        errors.append(
+                            f"Test `{test_fn.name}` (line {node.lineno}) calls raw "
+                            f"`{ast.unparse(node.func)}(...)` directly; move locators into the Page Object."
+                        )
+                    elif attr in LEGACY_PAGE_SELECTOR_METHODS and is_page_receiver(owner, page_aliases):
+                        errors.append(
+                            f"Test `{test_fn.name}` (line {node.lineno}) calls raw "
+                            f"`{ast.unparse(node.func)}(...)` directly; use a Page Object method instead."
+                        )
             elif isinstance(node, ast.Assert) and _is_tautological_assert(node):
                 errors.append(
                     f"Test `{test_fn.name}` (line {node.lineno}) contains a tautological assertion "
                     f"`{ast.unparse(node)}`; use a meaningful Playwright `expect(...)` check."
                 )
 
-        if not has_expect:
+        if not has_valid_expect:
             errors.append(
-                f"Test `{test_fn.name}` must contain at least one Playwright `expect(...)` assertion."
+                f"Test `{test_fn.name}` must contain at least one valid Playwright `expect(...).to_*` assertion."
             )
 
     return errors
@@ -411,6 +443,15 @@ def validate_generated_code(
         payload,
         frozen_elements,
     )
+    if previous_code is not None and strict_assertions:
+        dropped_props = sorted(set(previous_code.element_bindings) - set(payload.element_bindings))
+        if dropped_props:
+            locator_errors.append(
+                "Maintenance repair dropped existing Page Object locator binding(s): "
+                + ", ".join(dropped_props)
+                + "."
+            )
+            locators_verified = False
 
     warnings: list[str] = []
     assertion_errors: list[str] = []
