@@ -156,6 +156,12 @@ async def discover_elements(
         if locator_text not in element_ids:
             element_ids[locator_text] = f"E{len(element_ids) + 1}"
 
+        # TODO(Member 2): Enrich each element record for Phase 2 maintenance fingerprinting:
+        # - Add `fingerprint`: {tag, text, accessible_name, attributes (id, name, data-testid,
+        #   data-test, data-qa, type, placeholder, aria-label, href, title, classes),
+        #   ancestor_path (up to 5 ancestor descriptors), sibling_index}.
+        # - Add ranked `candidate_locators` ordered by Playwright best practice
+        #   (data-testid -> role+name -> label -> placeholder -> id -> name -> css).
         record = {
             "element_id": element_ids[locator_text],
             "label": label,

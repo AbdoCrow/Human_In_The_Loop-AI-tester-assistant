@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <title>Demo Store v2 — Modified for Maintenance Testing</title>
+</head>
+<body>
+  <!-- TODO(Member 2): Keep three deliberate v2 scenarios for Week 13 demo rehearsal:
+       1. Clear locator change: `login-email` renamed to `account-email-field` (same label/form/type).
+       2. Ambiguous change: original single `Sign In` button replaced by two similar submit actions.
+       3. Optional `?bug=1` query mode introducing a real validation bug to verify assertions fail visibly. -->
+  <main>
+    <h1>Demo Portal (v2)</h1>
+    <form id="login-form">
+      <label for="account-email">Email</label>
+      <input id="account-email" name="email" type="email" data-testid="account-email-field" placeholder="you@example.com" />
+
+      <label for="password-input">Password</label>
+      <input id="password-input" name="password" type="password" data-testid="login-password" />
+
+      <div class="actions">
+        <button id="member-signin-btn" type="submit" data-testid="member-signin">Sign In (Member)</button>
+        <button id="guest-signin-btn" type="button" data-testid="guest-signin">Sign In (Guest)</button>
+      </div>
+    </form>
+    <p id="status-message" role="status"></p>
+  </main>
+  <script>
+    const buggy = new URLSearchParams(window.location.search).get('bug') === '1';
+    document.getElementById('login-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      const email = document.getElementById('account-email').value.trim();
+      const password = document.getElementById('password-input').value;
+      const status = document.getElementById('status-message');
+      if (!buggy && (!email || password.length < 6)) {
+        status.textContent = 'Invalid email or password.';
+      } else {
+        status.textContent = `Welcome, ${email}`;
+      }
+    });
+  </script>
+</body>
+</html>
