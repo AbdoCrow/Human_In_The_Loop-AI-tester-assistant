@@ -205,6 +205,36 @@ class CodeGraphStage7Tests(unittest.TestCase):
         self.assertTrue(result.validation.assertions_intact)
         self.assertEqual(result.attempts, 2)
 
+    def test_revise_mode_retries_and_self_corrects_structural_assertion_weakening(self):
+        weakened_rev = VALID_ARTIFACT.model_copy(
+            update={
+                "test_spec_code": VALID_ARTIFACT.test_spec_code.replace('to_have_value("")', "to_be_visible()"),
+            }
+        )
+        attempts = 0
+
+        async def fake_revise(**kwargs):
+            nonlocal attempts
+            attempts += 1
+            kwargs["save_usage"](_fake_usage(attempts))
+            return weakened_rev if attempts == 1 else VALID_ARTIFACT
+
+        with patch("backend.app.agents.code_graph.revise_pom_code", side_effect=fake_revise):
+            result = asyncio.run(
+                run_code_workflow(
+                    mode="revise",
+                    target_url="http://127.0.0.1:8080/v1/",
+                    frozen_elements=FROZEN_ELEMENTS,
+                    expected_test_ids=["TC-001"],
+                    current_code=VALID_ARTIFACT,
+                    feedback="Make the test pass",
+                )
+            )
+
+        self.assertTrue(result.validation.passed)
+        self.assertTrue(result.validation.assertions_intact)
+        self.assertEqual(result.attempts, 2)
+
 
 class ScopedToolsStage7Tests(unittest.TestCase):
     def _context(self) -> ToolContext:

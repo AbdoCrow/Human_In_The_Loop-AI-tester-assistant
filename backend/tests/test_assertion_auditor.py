@@ -114,9 +114,9 @@ def test_tc_001(page):
             BASELINE_SPEC, altered_text, strict_literals=True
         )
         self.assertFalse(intact_maint)
-        self.assertTrue(any("altered expected assertion value" in f for f in findings_maint))
+        self.assertTrue(any("altered assertion" in f for f in findings_maint))
 
-    def test_integrates_with_validate_generated_code_in_warning_and_strict_modes(self):
+    def test_integrates_with_validate_generated_code_in_revise_and_repair_modes(self):
         previous = CodeArtifactPayload(
             page_object_filename="pages/login_page.py",
             page_object_code=BASELINE_POM,
@@ -135,21 +135,33 @@ def test_tc_001(page):
             element_bindings={"status_message": "E1", "sign_in_button": "E2"},
         )
 
-        # Revision mode: warns visibly so the human sees assertion weakening.
+        # Structural weakening MUST block validation in BOTH revise and repair modes.
         rev_report = validate_generated_code(
             weakened_payload, FROZEN_ELEMENTS, ["TC-001"], previous_code=previous, strict_assertions=False
         )
-        self.assertTrue(rev_report.passed)
+        self.assertFalse(rev_report.passed)
         self.assertFalse(rev_report.assertions_intact)
-        self.assertTrue(rev_report.warnings)
+        self.assertTrue(any("weakened assertion strength" in err for err in rev_report.errors))
 
-        # Maintenance repair mode: blocks auto-passing validation completely.
-        repair_report = validate_generated_code(
-            weakened_payload, FROZEN_ELEMENTS, ["TC-001"], previous_code=previous, strict_assertions=True
+        # Legitimate same-tier literal update is allowed in revise mode, blocked in repair mode.
+        updated_literal = previous.model_copy(
+            update={
+                "test_spec_code": BASELINE_SPEC.replace(
+                    "Invalid email or password.", "Please enter a valid email."
+                )
+            }
         )
-        self.assertFalse(repair_report.passed)
-        self.assertFalse(repair_report.assertions_intact)
-        self.assertTrue(any("weakened assertion strength" in err for err in repair_report.errors))
+        rev_literal = validate_generated_code(
+            updated_literal, FROZEN_ELEMENTS, ["TC-001"], previous_code=previous, strict_assertions=False
+        )
+        self.assertTrue(rev_literal.passed)
+        self.assertTrue(rev_literal.assertions_intact)
+
+        repair_literal = validate_generated_code(
+            updated_literal, FROZEN_ELEMENTS, ["TC-001"], previous_code=previous, strict_assertions=True
+        )
+        self.assertFalse(repair_literal.passed)
+        self.assertFalse(repair_literal.assertions_intact)
 
     def test_catches_wildcard_regex_swallowed_try_except_and_dead_assertions(self):
         regex_cheat = "import re\n" + BASELINE_SPEC.replace(
@@ -214,3 +226,50 @@ class TestLogin:
         intact2, findings2 = audit_assertion_integrity(class_prev, class_weakened)
         self.assertFalse(intact2)
         self.assertTrue(any("TestLogin.test_tc_001" in f for f in findings2))
+
+    def test_catches_evasive_wildcards_control_flow_bypasses_and_target_swaps(self):
+        evasive = [
+            'import re\n' + BASELINE_SPEC.replace('to_have_text("Invalid email or password.")', 'to_have_text(re.compile(".*?"))'),
+            'import re\n' + BASELINE_SPEC.replace('to_have_text("Invalid email or password.")', 'to_have_text(re.compile("Invalid|"))'),
+            'import re\n' + BASELINE_SPEC.replace(
+                '    expect(login_page.status_message).to_have_text("Invalid email or password.")',
+                '    pat = "(?s).*"\n    expect(login_page.status_message).to_have_text(re.compile(pattern=pat))',
+            ),
+            BASELINE_SPEC.replace(
+                '    expect(login_page.status_message).to_have_text("Invalid email or password.")',
+                '    if True is False:\n        expect(login_page.status_message).to_have_text("Invalid email or password.")',
+            ),
+            BASELINE_SPEC.replace(
+                '    expect(login_page.status_message).to_have_text("Invalid email or password.")',
+                '    while False:\n        expect(login_page.status_message).to_have_text("Invalid email or password.")',
+            ),
+            BASELINE_SPEC.replace(
+                '    expect(login_page.status_message).to_have_text("Invalid email or password.")',
+                '    with pytest.raises(AssertionError):\n        expect(login_page.status_message).to_have_text("Invalid email or password.")',
+            ),
+            BASELINE_SPEC.replace(
+                '    expect(login_page.status_message).to_have_text("Invalid email or password.")',
+                '    _ = lambda: expect(login_page.status_message).to_have_text("Invalid email or password.")',
+            ),
+            'pytestmark = pytest.mark.skip\n' + BASELINE_SPEC,
+        ]
+        for cheat in evasive:
+            intact, _ = audit_assertion_integrity(BASELINE_SPEC, cheat, strict_literals=False)
+            self.assertFalse(intact, f"Expected audit violation for:\n{cheat}")
+
+        # Strict repair catches target swap even with identical literal.
+        swapped = BASELINE_SPEC.replace("expect(login_page.status_message)", "expect(login_page.sign_in_button)")
+        intact_swap, _ = audit_assertion_integrity(BASELINE_SPEC, swapped, strict_literals=True)
+        self.assertFalse(intact_swap)
+
+        # Legitimate refactor into a called module helper passes without false positive.
+        refactored = (
+            "from playwright.sync_api import Page, expect\nfrom pages.login_page import LoginPage\n\n"
+            'def _assert_error(lp):\n    expect(lp.status_message).to_have_text("Invalid email or password.")\n'
+            "    expect(lp.sign_in_button).to_be_visible()\n\n"
+            "def test_tc_001_invalid_login_shows_error(page: Page) -> None:\n"
+            '    login_page = LoginPage(page)\n    login_page.submit("bad@example.com", "123")\n'
+            "    _assert_error(login_page)\n"
+        )
+        intact_ref, findings_ref = audit_assertion_integrity(BASELINE_SPEC, refactored, strict_literals=False)
+        self.assertTrue(intact_ref, findings_ref)

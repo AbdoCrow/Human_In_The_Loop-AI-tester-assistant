@@ -12,6 +12,7 @@ from backend.app.validators.assertion_auditor import (
     MATCHER_STRENGTH,
     _iter_test_functions,
     audit_assertion_integrity,
+    find_spec_bypasses,
 )
 from backend.app.validators.locator_verifier import (
     LEGACY_PAGE_SELECTOR_METHODS,
@@ -462,10 +463,13 @@ def validate_generated_code(
             payload.test_spec_code,
             strict_literals=strict_assertions,
         )
-        if strict_assertions:
+        if not assertions_intact:
             assertion_errors.extend(audit_findings)
-        else:
-            warnings.extend(audit_findings)
+    else:
+        fresh_bypass_findings = find_spec_bypasses(spec_tree)
+        if fresh_bypass_findings:
+            assertions_intact = False
+            assertion_errors.extend(fresh_bypass_findings)
 
     all_errors = security_errors + pom_errors + locator_errors + assertion_errors
     passed = (
@@ -473,7 +477,7 @@ def validate_generated_code(
         and security_ok
         and pom_structure_ok
         and locators_verified
-        and (assertions_intact if strict_assertions else True)
+        and assertions_intact
     )
     return ValidationReport(
         passed=passed,
