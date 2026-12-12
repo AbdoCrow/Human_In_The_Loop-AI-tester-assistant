@@ -13,14 +13,17 @@ from backend.app.model_adapter import (
     DEFAULT_PLANNER_MODEL,
     DEFAULT_PLANNER_NUM_PREDICT,
     ModelOutputError,
+    ModelProviderError,
     OllamaError,
     UNTRUSTED_DATA_NOTICE,
     build_chat_messages,
     call_model,
     fence_untrusted_observations,
+    redact_log,
     resolve_model_for_role,
     resolve_ollama_chat_url,
     resolve_ollama_options,
+    resolve_openai_compatible_config,
 )
 
 
@@ -177,3 +180,151 @@ class ModelAdapterStage1Tests(unittest.TestCase):
                 )
         # Usage is still recorded even when schema validation fails (transparent telemetry).
         self.assertEqual(len(saved), 1)
+
+    def test_cloud_provider_blocks_paid_hosts_and_non_free_openrouter_models(self):
+        with patch.dict(
+            os.environ,
+            {
+                "MODEL_PROVIDER": "openai_compatible",
+                "MODEL_BASE_URL": "https://api.openai.com/v1/chat/completions",
+                "MODEL_API_KEY": "sk-paid-key-1234567890",
+            },
+            clear=True,
+        ):
+            with self.assertRaises(ModelProviderError):
+                resolve_openai_compatible_config("coder")
+
+        with patch.dict(
+            os.environ,
+            {
+                "MODEL_PROVIDER": "openrouter",
+                "MODEL_API_KEY": "sk-or-test-key-1234567890",
+                "CODER_MODEL": "anthropic/claude-sonnet-4",
+            },
+            clear=True,
+        ):
+            with self.assertRaisesRegex(ModelProviderError, "not marked free"):
+                resolve_openai_compatible_config("coder")
+
+        with patch.dict(
+            os.environ,
+            {
+                "MODEL_PROVIDER": "openrouter",
+                "OPENROUTER_API_KEY": "sk-or-test-key-1234567890",
+                "CODER_MODEL": "openrouter/free",
+            },
+            clear=True,
+        ):
+            url, api_key, model, provider_label, setup = resolve_openai_compatible_config("coder")
+            self.assertEqual(url, "https://openrouter.ai/api/v1/chat/completions")
+            self.assertEqual(api_key, "sk-or-test-key-1234567890")
+            self.assertEqual(model, "openrouter/free")
+            self.assertEqual(provider_label, "OpenRouter")
+            self.assertEqual(setup, "Free-Tier API: OpenRouter (coder)")
+
+    def test_call_model_supports_groq_free_tier_and_strips_json_fences(self):
+        captured: dict[str, object] = {}
+        saved_usages = []
+
+        def fake_send(url: str, payload: dict, headers: dict[str, str] | None = None):
+            captured["url"] = url
+            captured["payload"] = payload
+            captured["headers"] = headers
+            return 200, json.dumps({
+                "model": "openai/gpt-oss-120b",
+                "choices": [
+                    {
+                        "message": {
+                            "role": "assistant",
+                            "content": '```json\n{"answer": "from-groq"}\n```',
+                        }
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 210,
+                    "completion_tokens": 30,
+                    "total_tokens": 240,
+                },
+            })
+
+        env = {
+            "MODEL_PROVIDER": "groq",
+            "GROQ_API_KEY": "gsk_example_secret_1234567890",
+            "CODER_MODEL": "openai/gpt-oss-120b",
+        }
+        with patch.dict(os.environ, env, clear=True), patch("backend.app.model_adapter._send", side_effect=fake_send):
+            result, usage = asyncio.run(
+                call_model(
+                    "You are a coder.",
+                    {"task": "generate"},
+                    SampleReply,
+                    lambda r: None,
+                    saved_usages.append,
+                    agent_role="coder",
+                    purpose="coder_generate",
+                )
+            )
+
+        self.assertEqual(result.answer, "from-groq")
+        self.assertEqual(captured["url"], "https://api.groq.com/openai/v1/chat/completions")
+        self.assertEqual(captured["headers"]["Authorization"], "Bearer gsk_example_secret_1234567890")
+        self.assertEqual(captured["payload"]["response_format"], {"type": "json_object"})
+        self.assertEqual(usage.provider, "Groq")
+        self.assertEqual(usage.setup, "Free-Tier API: Groq (coder)")
+        self.assertEqual(usage.total_tokens, 240)
+        self.assertNotIn("gsk_example_secret", redact_log("key=gsk_example_secret_1234567890"))
+
+    def test_call_model_reports_clear_rate_limit_error_on_http_429(self):
+        def fake_send(_url: str, _payload: dict, _headers: dict[str, str] | None = None):
+            return 429, '{"error": {"message": "Rate limit exceeded"}}'
+
+        env = {
+            "MODEL_PROVIDER": "gemini",
+            "GEMINI_API_KEY": "AIzaSyExampleKey1234567890",
+        }
+        with patch.dict(os.environ, env, clear=True), patch("backend.app.model_adapter._send", side_effect=fake_send):
+            with self.assertRaisesRegex(OllamaError, "HTTP 429"):
+                asyncio.run(
+                    call_model(
+                        "System",
+                        {"task": "plan"},
+                        SampleReply,
+                        lambda r: None,
+                        lambda _u: None,
+                        agent_role="planner",
+                        purpose="planner_design",
+                    )
+                )
+
+    def test_qwen_cloud_supports_default_and_workspace_dashscope_endpoints(self):
+        with patch.dict(
+            os.environ,
+            {
+                "MODEL_PROVIDER": "qwen",
+                "DASHSCOPE_API_KEY": "sk-dashscope-test-1234567890",
+            },
+            clear=True,
+        ):
+            url, api_key, model, provider_label, setup = resolve_openai_compatible_config("coder")
+            self.assertEqual(url, "https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions")
+            self.assertEqual(api_key, "sk-dashscope-test-1234567890")
+            self.assertEqual(model, "qwen3-coder-plus")
+            self.assertEqual(provider_label, "Qwen Cloud (Model Studio)")
+            self.assertEqual(setup, "Free-Tier API: Qwen Cloud (Model Studio) (coder)")
+
+        with patch.dict(
+            os.environ,
+            {
+                "MODEL_PROVIDER": "qwen",
+                "MODEL_BASE_URL": "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1",
+                "DASHSCOPE_API_KEY": "sk-dashscope-test-1234567890",
+                "CODER_MODEL": "qwen3-coder-plus",
+            },
+            clear=True,
+        ):
+            url, _key, _model, provider_label, _setup = resolve_openai_compatible_config("coder")
+            self.assertEqual(
+                url,
+                "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
+            )
+            self.assertEqual(provider_label, "Qwen Cloud (Model Studio)")
