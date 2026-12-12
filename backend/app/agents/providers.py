@@ -22,7 +22,7 @@ DEFAULT_OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
 DEFAULT_PLANNER_MODEL = "deepseek-r1:8b"
 DEFAULT_CODER_MODEL = "qwen3:8b"
 DEFAULT_NUM_CTX = 16384
-DEFAULT_PLANNER_NUM_PREDICT = 3000
+DEFAULT_PLANNER_NUM_PREDICT = 6144
 DEFAULT_CODER_NUM_PREDICT = 4096
 MIN_NUM_CTX = 2048
 
@@ -109,6 +109,24 @@ class ParsedModelResponse:
     prompt_tokens: int | None
     completion_tokens: int | None
     total_tokens: int | None
+    truncated: bool = False
+
+
+def _int_or_none(value: object) -> int | None:
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _ollama_compatible_schema(node: object) -> object:
+    """Strip string length bounds that crash Ollama's GBNF grammar compiler (Pydantic still enforces them)."""
+    if isinstance(node, dict):
+        return {
+            key: _ollama_compatible_schema(val)
+            for key, val in node.items()
+            if key not in ("minLength", "maxLength")
+        }
+    if isinstance(node, list):
+        return [_ollama_compatible_schema(item) for item in node]
+    return node
 
 
 def resolve_provider_name() -> str:
@@ -127,7 +145,12 @@ def resolve_ollama_chat_url(raw_url: str | None = None) -> str:
     configured = (raw_url if raw_url is not None else os.getenv("OLLAMA_URL")) or DEFAULT_OLLAMA_CHAT_URL
     configured = configured.strip()
     target = urlsplit(configured)
-    if target.scheme not in ("http", "https") or target.hostname not in LOCAL_HOSTS:
+    if (
+        target.scheme not in ("http", "https")
+        or target.hostname not in LOCAL_HOSTS
+        or target.username
+        or target.password
+    ):
         raise OllamaError("Configure OLLAMA_URL to point to a local Ollama server.")
 
     path = target.path.rstrip("/")
@@ -178,6 +201,8 @@ def resolve_openai_compatible_config(
         )
 
     target = urlsplit(raw_url)
+    if target.username or target.password:
+        raise ModelProviderError("MODEL_BASE_URL must not contain embedded credentials or userinfo.")
     host = (target.hostname or "").lower()
     is_local = host in LOCAL_HOSTS
     cloud_provider = None if is_local else _resolve_allowed_cloud_provider(host)
@@ -309,7 +334,7 @@ def prepare_model_call(
         payload: dict[str, object] = {
             "model": model,
             "messages": chat_messages,
-            "format": schema_dict,
+            "format": _ollama_compatible_schema(schema_dict),
             "stream": False,
             "think": think,
             "options": options,
@@ -370,31 +395,29 @@ def parse_provider_response(raw_response: str, prepared: PreparedModelCall) -> P
         if not isinstance(choices, list) or not choices:
             raise ValueError("Missing choices in OpenAI-compatible response.")
         first = choices[0]
+        finish_reason = first.get("finish_reason") if isinstance(first, dict) else None
+        truncated = finish_reason == "length"
         message = first.get("message") if isinstance(first, dict) else None
         content = message.get("content") if isinstance(message, dict) else None
-        if not isinstance(content, str) or not content.strip():
+        if not isinstance(content, str) or (not content.strip() and not truncated):
             raise ValueError("Missing assistant message content in OpenAI-compatible response.")
 
         usage_block = envelope.get("usage")
-        prompt_tokens = usage_block.get("prompt_tokens") if isinstance(usage_block, dict) else None
-        completion_tokens = usage_block.get("completion_tokens") if isinstance(usage_block, dict) else None
-        total_tokens = usage_block.get("total_tokens") if isinstance(usage_block, dict) else None
-        prompt_tokens = prompt_tokens if isinstance(prompt_tokens, int) else None
-        completion_tokens = completion_tokens if isinstance(completion_tokens, int) else None
-        if not isinstance(total_tokens, int):
-            total_tokens = (
-                prompt_tokens + completion_tokens
-                if prompt_tokens is not None and completion_tokens is not None
-                else None
-            )
+        prompt_tokens = _int_or_none(usage_block.get("prompt_tokens")) if isinstance(usage_block, dict) else None
+        completion_tokens = _int_or_none(usage_block.get("completion_tokens")) if isinstance(usage_block, dict) else None
+        total_tokens = _int_or_none(usage_block.get("total_tokens")) if isinstance(usage_block, dict) else None
+        if total_tokens is None and prompt_tokens is not None and completion_tokens is not None:
+            total_tokens = prompt_tokens + completion_tokens
         return ParsedModelResponse(
             model=reported_model,
             content_text=strip_json_code_fence(content),
             prompt_tokens=prompt_tokens,
             completion_tokens=completion_tokens,
             total_tokens=total_tokens,
+            truncated=truncated,
         )
 
+    truncated = envelope.get("done_reason") == "length"
     message = envelope.get("message")
     if isinstance(message, dict) and isinstance(message.get("content"), str):
         content_text = message["content"]
@@ -403,17 +426,18 @@ def parse_provider_response(raw_response: str, prepared: PreparedModelCall) -> P
     else:
         raise ValueError("Missing assistant message content.")
 
-    prompt_tokens = envelope.get("prompt_eval_count")
-    completion_tokens = envelope.get("eval_count")
+    prompt_tokens = _int_or_none(envelope.get("prompt_eval_count"))
+    completion_tokens = _int_or_none(envelope.get("eval_count"))
     total_tokens = (
         prompt_tokens + completion_tokens
-        if isinstance(prompt_tokens, int) and isinstance(completion_tokens, int)
+        if prompt_tokens is not None and completion_tokens is not None
         else None
     )
     return ParsedModelResponse(
         model=reported_model,
         content_text=content_text,
-        prompt_tokens=prompt_tokens if isinstance(prompt_tokens, int) else None,
-        completion_tokens=completion_tokens if isinstance(completion_tokens, int) else None,
+        prompt_tokens=prompt_tokens,
+        completion_tokens=completion_tokens,
         total_tokens=total_tokens,
+        truncated=truncated,
     )

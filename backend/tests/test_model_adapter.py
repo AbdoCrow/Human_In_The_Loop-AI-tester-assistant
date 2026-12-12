@@ -328,3 +328,58 @@ class ModelAdapterStage1Tests(unittest.TestCase):
                 "https://ws-demo.ap-southeast-1.maas.aliyuncs.com/compatible-mode/v1/chat/completions",
             )
             self.assertEqual(provider_label, "Qwen Cloud (Model Studio)")
+
+    def test_ollama_strips_length_constraints_rejects_userinfo_and_reports_truncation(self):
+        with patch.dict(
+            os.environ,
+            {
+                "MODEL_PROVIDER": "groq",
+                "MODEL_BASE_URL": "https://evil.com@api.groq.com/openai/v1",
+                "MODEL_API_KEY": "gsk_test_1234567890",
+            },
+            clear=True,
+        ):
+            with self.assertRaisesRegex(ModelProviderError, "userinfo"):
+                resolve_openai_compatible_config("planner")
+
+        with self.assertRaises(OllamaError):
+            resolve_ollama_chat_url("http://user:pass@127.0.0.1:11434/api/chat")
+
+        from pydantic import Field
+
+        class LongReply(BaseModel):
+            question: str = Field(min_length=1, max_length=2000)
+
+        captured: dict[str, object] = {}
+
+        def fake_truncated(_url: str, payload: dict):
+            captured["format"] = payload["format"]
+            return 200, json.dumps({
+                "model": "deepseek-r1:8b",
+                "done_reason": "length",
+                "message": {"role": "assistant", "content": '{"question": "cut off'},
+                "prompt_eval_count": 500,
+                "eval_count": 6144,
+            })
+
+        saved = []
+        with patch.dict(os.environ, {"MODEL_PROVIDER": "ollama"}, clear=True), patch(
+            "backend.app.model_adapter._send", side_effect=fake_truncated
+        ):
+            with self.assertRaisesRegex(ModelOutputError, "truncated at token limit"):
+                asyncio.run(
+                    call_model(
+                        "Ask one question.",
+                        {"x": 1},
+                        LongReply,
+                        lambda _r: None,
+                        saved.append,
+                        agent_role="planner",
+                        purpose="maintenance_clarify",
+                    )
+                )
+
+        self.assertNotIn("maxLength", captured["format"]["properties"]["question"])
+        self.assertNotIn("minLength", captured["format"]["properties"]["question"])
+        self.assertEqual(len(saved), 1)
+        self.assertEqual(saved[0].completion_tokens, 6144)

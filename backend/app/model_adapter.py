@@ -191,6 +191,12 @@ async def call_model(
                 f"{'.'.join(map(str, issue['loc']))}: {issue['msg']}"
                 for issue in error.errors(include_input=False, include_url=False)
             ]
+            if parsed.truncated:
+                raise ModelOutputError(
+                    f"Model output was truncated at token limit ({prepared.model}, "
+                    f"completion_tokens={parsed.completion_tokens}). "
+                    "Increase OLLAMA_NUM_PREDICT or select a more concise model."
+                ) from error
             raise ModelOutputError("The model response failed validation. Please try again.") from error
         except ValueError as error:
             raise ModelOutputError(str(error)) from error
