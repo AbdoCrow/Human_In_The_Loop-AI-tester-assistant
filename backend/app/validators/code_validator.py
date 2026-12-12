@@ -282,6 +282,8 @@ def validate_generated_code(
     frozen_elements: list[dict[str, object]],
     expected_test_ids: list[str],
     previous_code: CodeArtifactPayload | None = None,
+    *,
+    strict_assertions: bool = False,
 ) -> ValidationReport:
     """Run all 4 validation layers plus Assertion Integrity Audit when revising/repairing."""
     pom_tree, pom_syntax_errors = validate_python_syntax(
@@ -327,20 +329,27 @@ def validate_generated_code(
     )
 
     warnings: list[str] = []
+    assertion_errors: list[str] = []
     assertions_intact = True
     if previous_code is not None:
-        try:
-            assertions_intact, audit_warnings = audit_assertion_integrity(
-                previous_code.test_spec_code,
-                payload.test_spec_code,
-            )
-            warnings.extend(audit_warnings)
-        except NotImplementedError:
-            # Stage 4 implements the Assertion Integrity Auditor.
-            pass
+        assertions_intact, audit_findings = audit_assertion_integrity(
+            previous_code.test_spec_code,
+            payload.test_spec_code,
+            strict_literals=strict_assertions,
+        )
+        if strict_assertions:
+            assertion_errors.extend(audit_findings)
+        else:
+            warnings.extend(audit_findings)
 
-    all_errors = security_errors + pom_errors + locator_errors
-    passed = syntax_ok_flag(pom_tree, spec_tree) and security_ok and pom_structure_ok and locators_verified
+    all_errors = security_errors + pom_errors + locator_errors + assertion_errors
+    passed = (
+        syntax_ok_flag(pom_tree, spec_tree)
+        and security_ok
+        and pom_structure_ok
+        and locators_verified
+        and (assertions_intact if strict_assertions else True)
+    )
     return ValidationReport(
         passed=passed,
         syntax_ok=True,
