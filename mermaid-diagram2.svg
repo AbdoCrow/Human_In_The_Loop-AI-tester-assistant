@@ -1,0 +1,162 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1794.6299999999999 642.5999999999999" width="1794.6299999999999" height="642.5999999999999" style="--bg:#18181B;--fg:#F4F4F5;--line:#71717A;--muted:#A1A1AA;--surface:#27272A;--border:#3F3F46;background:var(--bg)">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap');
+  @import url('https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;display=swap');
+  text { font-family: 'Inter', system-ui, sans-serif; }
+  .mono { font-family: 'JetBrains Mono', 'SF Mono', 'Fira Code', ui-monospace, monospace; }
+  svg {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+</defs>
+<polyline class="er-relationship" data-entity1="sessions" data-entity2="inspections" data-cardinality1="one" data-cardinality2="zero-many" data-identifying="true" data-label="has" points="180,68 413.606,68" fill="none" stroke="var(--_line)" stroke-width="1" />
+<polyline class="er-relationship" data-entity1="sessions" data-entity2="inspection_snapshots" data-cardinality1="one" data-cardinality2="zero-many" data-identifying="true" data-label="freezes" points="180,76 230,76 230,194 413.606,194" fill="none" stroke="var(--_line)" stroke-width="1" />
+<polyline class="er-relationship" data-entity1="sessions" data-entity2="artifact_versions" data-cardinality1="one" data-cardinality2="zero-many" data-identifying="true" data-label="tracks" points="180,100 200,100 200,567.3 727.578,567.3 727.578,212.66666666666669 807.578,212.66666666666669" fill="none" stroke="var(--_line)" stroke-width="1" />
+<polyline class="er-relationship" data-entity1="sessions" data-entity2="execution_runs" data-cardinality1="one" data-cardinality2="zero-many" data-identifying="true" data-label="executes" points="180,108 190,108 190,578.3 1132.072,578.3 1132.072,222 1212.072,222" fill="none" stroke="var(--_line)" stroke-width="1" />
+<polyline class="er-relationship" data-entity1="sessions" data-entity2="maintenance_reports" data-cardinality1="one" data-cardinality2="zero-many" data-identifying="true" data-label="analyzes" points="180,92 210,92 210,446 413.606,446" fill="none" stroke="var(--_line)" stroke-width="1" />
+<polyline class="er-relationship" data-entity1="sessions" data-entity2="model_calls" data-cardinality1="one" data-cardinality2="zero-many" data-identifying="true" data-label="logs" points="180,84 220,84 220,320 413.606,320" fill="none" stroke="var(--_line)" stroke-width="1" />
+<polyline class="er-relationship" data-entity1="inspection_snapshots" data-entity2="artifact_versions" data-cardinality1="one" data-cardinality2="zero-many" data-identifying="true" data-label="grounds" points="573.972,194 807.578,194" fill="none" stroke="var(--_line)" stroke-width="1" />
+<polyline class="er-relationship" data-entity1="artifact_versions" data-entity2="execution_runs" data-cardinality1="one" data-cardinality2="zero-many" data-identifying="true" data-label="runs_approved" points="947.578,203.33333333333334 1212.072,203.33333333333334" fill="none" stroke="var(--_line)" stroke-width="1" />
+<polyline class="er-relationship" data-entity1="execution_runs" data-entity2="execution_case_results" data-cardinality1="one" data-cardinality2="zero-many" data-identifying="true" data-label="records" points="1352.072,212.66666666666669 1580.926,212.66666666666669" fill="none" stroke="var(--_line)" stroke-width="1" />
+<g class="entity" data-id="sessions" data-label="sessions">
+  <rect x="40" y="60" width="140" height="56" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <rect x="40" y="60" width="140" height="34" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="110" y="77" text-anchor="middle" font-size="13" font-weight="700" fill="var(--_text)" dy="4.55">sessions</text>
+  <line x1="40" y1="94" x2="180" y2="94" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="110" y="105" text-anchor="middle" dy="0.35em" font-size="11" fill="var(--_text-faint)" font-style="italic">(no attributes)</text>
+</g>
+<g class="entity" data-id="inspections" data-label="inspections">
+  <rect x="413.606" y="40" width="140" height="56" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <rect x="413.606" y="40" width="140" height="34" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="483.606" y="57" text-anchor="middle" font-size="13" font-weight="700" fill="var(--_text)" dy="4.55">inspections</text>
+  <line x1="413.606" y1="74" x2="553.606" y2="74" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="483.606" y="85" text-anchor="middle" dy="0.35em" font-size="11" fill="var(--_text-faint)" font-style="italic">(no attributes)</text>
+</g>
+<g class="entity" data-id="inspection_snapshots" data-label="inspection_snapshots">
+  <rect x="413.606" y="166" width="160.36599999999999" height="56" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <rect x="413.606" y="166" width="160.36599999999999" height="34" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="493.789" y="183" text-anchor="middle" font-size="13" font-weight="700" fill="var(--_text)" dy="4.55">inspection_snapshots</text>
+  <line x1="413.606" y1="200" x2="573.972" y2="200" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="493.789" y="211" text-anchor="middle" dy="0.35em" font-size="11" fill="var(--_text-faint)" font-style="italic">(no attributes)</text>
+</g>
+<g class="entity" data-id="artifact_versions" data-label="artifact_versions">
+  <rect x="807.578" y="175.33333333333334" width="140" height="56" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <rect x="807.578" y="175.33333333333334" width="140" height="34" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="877.578" y="192.33333333333334" text-anchor="middle" font-size="13" font-weight="700" fill="var(--_text)" dy="4.55">artifact_versions</text>
+  <line x1="807.578" y1="209.33333333333334" x2="947.578" y2="209.33333333333334" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="877.578" y="220.33333333333334" text-anchor="middle" dy="0.35em" font-size="11" fill="var(--_text-faint)" font-style="italic">(no attributes)</text>
+</g>
+<g class="entity" data-id="execution_runs" data-label="execution_runs">
+  <rect x="1212.072" y="184.66666666666669" width="140" height="56" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <rect x="1212.072" y="184.66666666666669" width="140" height="34" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="1282.072" y="201.66666666666669" text-anchor="middle" font-size="13" font-weight="700" fill="var(--_text)" dy="4.55">execution_runs</text>
+  <line x1="1212.072" y1="218.66666666666669" x2="1352.072" y2="218.66666666666669" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1282.072" y="229.66666666666669" text-anchor="middle" dy="0.35em" font-size="11" fill="var(--_text-faint)" font-style="italic">(no attributes)</text>
+</g>
+<g class="entity" data-id="maintenance_reports" data-label="maintenance_reports">
+  <rect x="413.606" y="418" width="155.92" height="56" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <rect x="413.606" y="418" width="155.92" height="34" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="491.566" y="435" text-anchor="middle" font-size="13" font-weight="700" fill="var(--_text)" dy="4.55">maintenance_reports</text>
+  <line x1="413.606" y1="452" x2="569.526" y2="452" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="491.566" y="463" text-anchor="middle" dy="0.35em" font-size="11" fill="var(--_text-faint)" font-style="italic">(no attributes)</text>
+</g>
+<g class="entity" data-id="model_calls" data-label="model_calls">
+  <rect x="413.606" y="292" width="140" height="56" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <rect x="413.606" y="292" width="140" height="34" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="483.606" y="309" text-anchor="middle" font-size="13" font-weight="700" fill="var(--_text)" dy="4.55">model_calls</text>
+  <line x1="413.606" y1="326" x2="553.606" y2="326" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="483.606" y="337" text-anchor="middle" dy="0.35em" font-size="11" fill="var(--_text-faint)" font-style="italic">(no attributes)</text>
+</g>
+<g class="entity" data-id="execution_case_results" data-label="execution_case_results">
+  <rect x="1580.926" y="184.66666666666669" width="173.70399999999998" height="56" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <rect x="1580.926" y="184.66666666666669" width="173.70399999999998" height="34" rx="0" ry="0" fill="var(--_group-hdr)" stroke="var(--_node-stroke)" stroke-width="1" />
+  <text x="1667.778" y="201.66666666666669" text-anchor="middle" font-size="13" font-weight="700" fill="var(--_text)" dy="4.55">execution_case_results</text>
+  <line x1="1580.926" y1="218.66666666666669" x2="1754.6299999999999" y2="218.66666666666669" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1667.778" y="229.66666666666669" text-anchor="middle" dy="0.35em" font-size="11" fill="var(--_text-faint)" font-style="italic">(no attributes)</text>
+</g>
+<line x1="184" y1="62" x2="184" y2="74" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="188" y1="62" x2="188" y2="74" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="75" x2="397.606" y2="68" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="68" x2="397.606" y2="68" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="61" x2="397.606" y2="68" stroke="var(--_line)" stroke-width="1.25" />
+<circle cx="393.606" cy="68" r="4" fill="var(--bg)" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="184" y1="70" x2="184" y2="82" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="188" y1="70" x2="188" y2="82" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="201" x2="397.606" y2="194" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="194" x2="397.606" y2="194" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="187" x2="397.606" y2="194" stroke="var(--_line)" stroke-width="1.25" />
+<circle cx="393.606" cy="194" r="4" fill="var(--bg)" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="184" y1="94" x2="184" y2="106" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="188" y1="94" x2="188" y2="106" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="803.578" y1="219.66666666666669" x2="791.578" y2="212.66666666666669" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="803.578" y1="212.66666666666669" x2="791.578" y2="212.66666666666669" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="803.578" y1="205.66666666666669" x2="791.578" y2="212.66666666666669" stroke="var(--_line)" stroke-width="1.25" />
+<circle cx="787.578" cy="212.66666666666669" r="4" fill="var(--bg)" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="184" y1="102" x2="184" y2="114" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="188" y1="102" x2="188" y2="114" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1208.072" y1="229" x2="1196.072" y2="222" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1208.072" y1="222" x2="1196.072" y2="222" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1208.072" y1="215" x2="1196.072" y2="222" stroke="var(--_line)" stroke-width="1.25" />
+<circle cx="1192.072" cy="222" r="4" fill="var(--bg)" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="184" y1="86" x2="184" y2="98" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="188" y1="86" x2="188" y2="98" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="453" x2="397.606" y2="446" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="446" x2="397.606" y2="446" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="439" x2="397.606" y2="446" stroke="var(--_line)" stroke-width="1.25" />
+<circle cx="393.606" cy="446" r="4" fill="var(--bg)" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="184" y1="78" x2="184" y2="90" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="188" y1="78" x2="188" y2="90" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="327" x2="397.606" y2="320" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="320" x2="397.606" y2="320" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="409.606" y1="313" x2="397.606" y2="320" stroke="var(--_line)" stroke-width="1.25" />
+<circle cx="393.606" cy="320" r="4" fill="var(--bg)" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="577.972" y1="188" x2="577.972" y2="200" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="581.972" y1="188" x2="581.972" y2="200" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="803.578" y1="201" x2="791.578" y2="194" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="803.578" y1="194" x2="791.578" y2="194" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="803.578" y1="187" x2="791.578" y2="194" stroke="var(--_line)" stroke-width="1.25" />
+<circle cx="787.578" cy="194" r="4" fill="var(--bg)" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="951.578" y1="197.33333333333334" x2="951.578" y2="209.33333333333334" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="955.578" y1="197.33333333333334" x2="955.578" y2="209.33333333333334" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1208.072" y1="210.33333333333334" x2="1196.072" y2="203.33333333333334" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1208.072" y1="203.33333333333334" x2="1196.072" y2="203.33333333333334" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1208.072" y1="196.33333333333334" x2="1196.072" y2="203.33333333333334" stroke="var(--_line)" stroke-width="1.25" />
+<circle cx="1192.072" cy="203.33333333333334" r="4" fill="var(--bg)" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1356.072" y1="206.66666666666669" x2="1356.072" y2="218.66666666666669" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1360.072" y1="206.66666666666669" x2="1360.072" y2="218.66666666666669" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1576.926" y1="219.66666666666669" x2="1564.926" y2="212.66666666666669" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1576.926" y1="212.66666666666669" x2="1564.926" y2="212.66666666666669" stroke="var(--_line)" stroke-width="1.25" />
+<line x1="1576.926" y1="205.66666666666669" x2="1564.926" y2="212.66666666666669" stroke="var(--_line)" stroke-width="1.25" />
+<circle cx="1560.926" cy="212.66666666666669" r="4" fill="var(--bg)" stroke="var(--_line)" stroke-width="1.25" />
+<rect x="283.068" y="57.85" width="27.47" height="20.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="0.5" />
+<text x="296.803" y="68" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">has</text>
+<rect x="214.564" y="183.85" width="46.478" height="20.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="0.5" />
+<text x="237.803" y="194" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">freezes</text>
+<rect x="417.1866666666666" y="557.15" width="40.538000000000004" height="20.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="0.5" />
+<text x="437.4556666666666" y="567.3" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">tracks</text>
+<rect x="612.233" y="568.15" width="53.606" height="20.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="0.5" />
+<text x="639.036" y="578.3" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">executes</text>
+<rect x="183.197" y="345.653" width="53.606" height="20.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="0.5" />
+<text x="210" y="355.803" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">analyzes</text>
+<rect x="205.077" y="268.653" width="29.846" height="20.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="0.5" />
+<text x="220" y="278.803" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">logs</text>
+<rect x="665.754" y="183.85" width="50.042" height="20.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="0.5" />
+<text x="690.775" y="194" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">grounds</text>
+<rect x="1037.5779999999997" y="193.18333333333334" width="84.49400000000001" height="20.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="0.5" />
+<text x="1079.8249999999998" y="203.33333333333334" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">runs_approved</text>
+<rect x="1442.072" y="202.51666666666668" width="48.854" height="20.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="0.5" />
+<text x="1466.4989999999998" y="212.66666666666669" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-muted)" dy="3.8499999999999996">records</text>
+</svg>

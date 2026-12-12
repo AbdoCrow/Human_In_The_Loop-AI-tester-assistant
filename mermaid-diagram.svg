@@ -1,0 +1,190 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1539.2855 1539.105" width="1539.2855" height="1539.105" style="--bg:#18181B;--fg:#F4F4F5;--line:#71717A;--muted:#A1A1AA;--surface:#27272A;--border:#3F3F46;background:var(--bg)">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap');
+  text { font-family: 'Inter', system-ui, sans-serif; }
+  svg {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="arrowhead" markerWidth="8" markerHeight="5" refX="7" refY="2.5" orient="auto">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+  <marker id="arrowhead-start" markerWidth="8" markerHeight="5" refX="1" refY="2.5" orient="auto-start-reverse">
+    <polygon points="8 0, 0 2.5, 8 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+</defs>
+<polyline class="edge" data-from="Start" data-to="Scope" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="318.5815,1235.8049999999998 318.5815,1277.8049999999998" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Scope" data-to="Planner" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="318.5815,1314.705 318.5815,1336.405 545.7324,1336.405 545.7324,1348.405" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Planner" data-to="ClarifyUI" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="missing_requirements" points="596.0247333333333,1348.405 596.0247333333333,1336.405 594.3230000000001,1336.405 594.3230000000001,1268.105 594.9756666666667,1268.105 594.9756666666667,1235.8049999999998" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="ClarifyUI" data-to="Planner" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="525.1703333333334,1235.8049999999998 525.1703333333334,1324.405 570.8785666666666,1324.405 570.8785666666666,1348.405" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Planner" data-to="PlanGate" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="ready_for_review" points="646.3170666666666,1348.405 646.3170666666666,1336.405 815.233,1336.405 815.233,1292.105 846.0040250000001,1292.105 846.0040250000001,1151.805" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="PlanGate" data-to="Planner" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Request Revision" points="788.946775,1094.74775 788.946775,1268.105 709.517,1268.105 709.517,1324.405 621.1709,1324.405 621.1709,1348.405" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="PlanGate" data-to="Coder" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Approve Plan (Version N)" points="903.061275,1094.74775 903.061275,1187.805 939.4190000000001,1187.805 939.4190000000001,1256.105 954.15425,1256.105 954.15425,1277.8049999999998" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Coder" data-to="Validator" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="969.0120833333334,1331.6049999999998 969.0120833333334,1426.205 969.22775,1426.205 969.22775,1426.205 1005.2833583333334,1426.205 1005.2833583333334,1450.205" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Validator" data-to="Coder" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Invalid (retries &lt; 2)" points="1048.831025,1450.205 1048.831025,1426.205 1028.22775,1426.205 1028.22775,1357.905 1028.4434166666667,1357.905 1028.4434166666667,1331.6049999999998" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Validator" data-to="CodeGate" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Valid (or max retries w/ warnings)" points="961.7356916666666,1450.205 961.7356916666666,1414.205 198.798,1414.205 198.798,1183.205 569.9206833333334,1183.205 569.9206833333334,245.40610000000004" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="CodeGate" data-to="Validator" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Manual Edit" points="524.2748833333334,199.76030000000003 524.2748833333334,1171.205 72.5,1171.205 72.5,1426.205 918.1880249999999,1426.205 918.1880249999999,1450.205" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="CodeGate" data-to="Coder" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Feedback Revision" points="615.5664833333334,245.40610000000004 615.5664833333334,644.1290000000001 1013.4630000000002,644.1290000000001 1013.4630000000002,1256.105 998.72775,1256.105 998.72775,1277.8049999999998" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="CodeGate" data-to="Runner" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Approve Execution (Version M)" points="661.2122833333334,199.76030000000003 661.2122833333334,280.22900000000004 1287.4271666666668,280.22900000000004 1287.4271666666668,360.529" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Runner" data-to="Results" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="1287.4271666666668,414.32900000000006 1287.4271666666668,462.32900000000006" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Results" data-to="Coder" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Feedback / Fix Request" points="1252.154,499.22900000000004 1252.154,535.229 1221.8621666666668,535.229 1221.8621666666668,688.4290000000001 1043.30125,688.4290000000001 1043.30125,1277.8049999999998" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Results" data-to="Rescan" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Site Modified" points="1322.7003333333334,499.22900000000004 1322.7003333333334,535.229 1329.184166666667,535.229 1329.184166666667,615.5290000000001" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Rescan" data-to="DiffEngine" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="1329.184166666667,652.4290000000001 1329.1841666666667,700.4290000000001" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="DiffEngine" data-to="MaintPlanner" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Ambiguous / Removed" points="1274.645,754.229 1274.645,790.229 1240.7079166666667,790.229 1240.7079166666667,870.529" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="MaintPlanner" data-to="HumanChoice" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="1240.7079166666667,924.329 1240.7079166666667,972.329" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="HumanChoice" data-to="MaintCoder" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="1240.7079166666667,1009.2289999999999 1240.7079166666667,1045.2289999999998 1340.2851666666668,1045.2289999999998 1340.2851666666668,1057.2289999999998" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="DiffEngine" data-to="MaintCoder" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Clear Match" points="1383.7233333333334,754.229 1383.7233333333334,976.929 1417.6604166666666,976.929 1417.6604166666666,1045.2289999999998 1377.2395000000001,1045.2289999999998 1377.2395000000001,1057.2289999999998" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="MaintCoder" data-to="RepairGate" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="1358.7623333333333,1094.129 1358.7623333333333,1142.129" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="RepairGate" data-to="KeepOld" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Reject" points="1392.7250000000001,1311.9423333333332 1392.7250000000001,1450.205" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="RepairGate" data-to="Validator" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Approve Repair (New Version M+1)" points="1324.7996666666668,1311.9423333333334 1324.7996666666668,1381.905 1270.2781666666667,1381.905 1270.2781666666667,1426.205 1092.3786916666666,1426.205 1092.3786916666666,1450.205" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<g class="edge-label" data-from="Planner" data-to="ClarifyUI" data-label="missing_requirements">
+  <rect x="532.823" y="1275.105" width="122.19400000000003" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="593.92" y="1290.255" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">missing_requirements</text>
+</g>
+<g class="edge-label" data-from="Planner" data-to="PlanGate" data-label="ready_for_review">
+  <rect x="763.233" y="1299.105" width="103.18600000000002" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="814.8259999999999" y="1314.255" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">ready_for_review</text>
+</g>
+<g class="edge-label" data-from="PlanGate" data-to="Planner" data-label="Request Revision">
+  <rect x="659.017" y="1275.105" width="100.21600000000001" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="709.125" y="1290.255" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Request Revision</text>
+</g>
+<g class="edge-label" data-from="PlanGate" data-to="Coder" data-label="Approve Plan (Version N)">
+  <rect x="870.4190000000001" y="1194.805" width="137.04400000000004" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="938.9410000000001" y="1209.9550000000002" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Approve Plan (Version N)</text>
+</g>
+<g class="edge-label" data-from="Validator" data-to="Coder" data-label="Invalid (retries &lt; 2)">
+  <rect x="976.2277500000001" y="1364.905" width="103.78000000000003" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1028.1177500000001" y="1380.055" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Invalid (retries &lt; 2)</text>
+</g>
+<g class="edge-label" data-from="Validator" data-to="CodeGate" data-label="Valid (or max retries w/ warnings)">
+  <rect x="112.29800000000002" y="1376.905" width="172.09" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="198.34300000000002" y="1392.055" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Valid (or max retries w/ warnings)</text>
+</g>
+<g class="edge-label" data-from="CodeGate" data-to="Validator" data-label="Manual Edit">
+  <rect x="36" y="1388.905" width="72.298" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="72.149" y="1404.055" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Manual Edit</text>
+</g>
+<g class="edge-label" data-from="CodeGate" data-to="Coder" data-label="Feedback Revision">
+  <rect x="958.4630000000002" y="651.1290000000001" width="109.72000000000001" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1013.3230000000002" y="666.2790000000001" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Feedback Revision</text>
+</g>
+<g class="edge-label" data-from="CodeGate" data-to="Runner" data-label="Approve Execution (Version M)">
+  <rect x="1204.9271666666668" y="287.22900000000004" width="164.96200000000002" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1287.4081666666668" y="302.379" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Approve Execution (Version M)</text>
+</g>
+<g class="edge-label" data-from="Results" data-to="Coder" data-label="Feedback / Fix Request">
+  <rect x="1156.8621666666668" y="542.229" width="129.322" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1221.5231666666668" y="557.379" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Feedback / Fix Request</text>
+</g>
+<g class="edge-label" data-from="Results" data-to="Rescan" data-label="Site Modified">
+  <rect x="1290.184166666667" y="542.229" width="77.05000000000001" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1328.709166666667" y="557.379" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Site Modified</text>
+</g>
+<g class="edge-label" data-from="DiffEngine" data-to="MaintPlanner" data-label="Ambiguous / Removed">
+  <rect x="1180.2079166666667" y="797.229" width="120.41200000000002" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1240.4139166666666" y="812.379" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Ambiguous / Removed</text>
+</g>
+<g class="edge-label" data-from="DiffEngine" data-to="MaintCoder" data-label="Clear Match">
+  <rect x="1380.1604166666666" y="983.929" width="74.674" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1417.4974166666666" y="999.079" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Clear Match</text>
+</g>
+<g class="edge-label" data-from="RepairGate" data-to="KeepOld" data-label="Reject">
+  <rect x="1368.725" y="1388.905" width="47.35" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1392.3999999999999" y="1404.055" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Reject</text>
+</g>
+<g class="edge-label" data-from="RepairGate" data-to="Validator" data-label="Approve Repair (New Version M+1)">
+  <rect x="1180.2781666666667" y="1388.905" width="179.812" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1270.1841666666667" y="1404.055" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Approve Repair (New Version M+1)</text>
+</g>
+<g class="node" data-id="Start" data-label="Inspection &amp; Frozen Snapshot" data-shape="rectangle">
+  <rect x="209.798" y="1198.9049999999997" width="217.56699999999995" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="318.5815" y="1217.3549999999998" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Inspection &amp; Frozen Snapshot</text>
+</g>
+<g class="node" data-id="Scope" data-label="Tester Sets Scope &amp; Goal" data-shape="rectangle">
+  <rect x="223.5065" y="1277.8049999999998" width="190.14999999999998" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="318.5815" y="1296.2549999999999" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Tester Sets Scope &amp; Goal</text>
+</g>
+<g class="node" data-id="Planner" data-label="PLANNER AGENT
+(Design / Clarify)" data-shape="rectangle">
+  <rect x="520.5862333333333" y="1348.405" width="150.87699999999998" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="596.0247333333333" y="1375.305" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="596.0247333333333" dy="-3.9000000000000012">PLANNER AGENT</tspan><tspan x="596.0247333333333" dy="16.900000000000002">(Design / Clarify)</tspan></text>
+</g>
+<g class="node" data-id="ClarifyUI" data-label="Human Answers Clarification" data-shape="rectangle">
+  <rect x="455.365" y="1198.9049999999997" width="209.41599999999994" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="560.073" y="1217.3549999999998" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Human Answers Clarification</text>
+</g>
+<g class="node" data-id="PlanGate" data-label="HUMAN GATE 1
+Review / Edit / Approve Plan" data-shape="diamond">
+  <polygon points="846.0040250000001,923.5760000000001 960.1185250000001,1037.6905000000002 846.0040250000001,1151.805 731.889525,1037.6905000000002" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="846.0040250000001" y="1037.6905000000002" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="846.0040250000001" dy="-3.9000000000000012">HUMAN GATE 1</tspan><tspan x="846.0040250000001" dy="16.900000000000002">Review / Edit / Approve Plan</tspan></text>
+</g>
+<g class="node" data-id="Coder" data-label="CODER AGENT
+(Generate POM + Spec)" data-shape="rectangle">
+  <rect x="909.5807500000001" y="1277.8049999999998" width="178.29399999999998" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="998.72775" y="1304.705" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="998.72775" dy="-3.9000000000000012">CODER AGENT</tspan><tspan x="998.72775" dy="16.900000000000002">(Generate POM + Spec)</tspan></text>
+</g>
+<g class="node" data-id="Validator" data-label="DETERMINISTIC VALIDATOR
+AST Safety + Syntax + Locator Check" data-shape="rectangle">
+  <rect x="874.6403583333333" y="1450.205" width="261.28599999999994" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1005.2833583333334" y="1477.105" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="1005.2833583333334" dy="-3.9000000000000012">DETERMINISTIC VALIDATOR</tspan><tspan x="1005.2833583333334" dy="16.900000000000002">AST Safety + Syntax + Locator Check</tspan></text>
+</g>
+<g class="node" data-id="CodeGate" data-label="HUMAN GATE 2
+Review Code / Diff / Approve" data-shape="diamond">
+  <polygon points="592.7435833333334,40.000000000000014 706.8580833333334,154.11450000000002 592.7435833333334,268.22900000000004 478.62908333333337,154.11450000000002" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="592.7435833333334" y="154.11450000000002" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="592.7435833333334" dy="-3.9000000000000012">HUMAN GATE 2</tspan><tspan x="592.7435833333334" dy="16.900000000000002">Review Code / Diff / Approve</tspan></text>
+</g>
+<g class="node" data-id="Runner" data-label="ISOLATED EXECUTION WORKER
+Visible Chromium + Origin Allowlist" data-shape="rectangle">
+  <rect x="1166.7876666666668" y="360.529" width="241.2789999999999" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1287.4271666666668" y="387.429" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="1287.4271666666668" dy="-3.9000000000000012">ISOLATED EXECUTION WORKER</tspan><tspan x="1287.4271666666668" dy="16.900000000000002">Visible Chromium + Origin Allowlist</tspan></text>
+</g>
+<g class="node" data-id="Results" data-label="Results, Screenshots &amp; Logs" data-shape="rectangle">
+  <rect x="1181.6076666666668" y="462.32900000000006" width="211.639" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1287.4271666666668" y="480.77900000000005" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Results, Screenshots &amp; Logs</text>
+</g>
+<g class="node" data-id="Rescan" data-label="User Requests Rescan" data-shape="rectangle">
+  <rect x="1240.037166666667" y="615.5290000000001" width="178.29399999999998" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1329.184166666667" y="633.9790000000002" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">User Requests Rescan</text>
+</g>
+<g class="node" data-id="DiffEngine" data-label="DETERMINISTIC DIFF &amp; FINGERPRINT SCORER
+Multi-Signal Score + Ambiguity Margin" data-shape="rectangle">
+  <rect x="1165.5666666666666" y="700.4290000000001" width="327.235" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1329.1841666666667" y="727.3290000000001" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="1329.1841666666667" dy="-3.9000000000000012">DETERMINISTIC DIFF &amp; FINGERPRINT SCORER</tspan><tspan x="1329.1841666666667" dy="16.900000000000002">Multi-Signal Score + Ambiguity Margin</tspan></text>
+</g>
+<g class="node" data-id="MaintPlanner" data-label="PLANNER AGENT
+Ask Clarification with Candidates" data-shape="rectangle">
+  <rect x="1125.2554166666669" y="870.529" width="230.90499999999997" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1240.7079166666667" y="897.429" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="1240.7079166666667" dy="-3.9000000000000012">PLANNER AGENT</tspan><tspan x="1240.7079166666667" dy="16.900000000000002">Ask Clarification with Candidates</tspan></text>
+</g>
+<g class="node" data-id="HumanChoice" data-label="Human Selects Candidate or Guidance" data-shape="rectangle">
+  <rect x="1108.5829166666667" y="972.329" width="264.25" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1240.7079166666667" y="990.779" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Human Selects Candidate or Guidance</text>
+</g>
+<g class="node" data-id="MaintCoder" data-label="MaintCoder" data-shape="rectangle">
+  <rect x="1303.3308333333334" y="1057.2289999999998" width="110.863" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1358.7623333333333" y="1075.6789999999999" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">MaintCoder</text>
+</g>
+<g class="node" data-id="RepairGate" data-label="HUMAN GATE 3
+Approve Repair Patch?" data-shape="diamond">
+  <polygon points="1358.7623333333333,1142.129 1460.6503333333333,1244.0169999999998 1358.7623333333333,1345.9049999999997 1256.8743333333334,1244.0169999999998" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1358.7623333333333" y="1244.0169999999998" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="1358.7623333333333" dy="-3.9000000000000012">HUMAN GATE 3</tspan><tspan x="1358.7623333333333" dy="16.900000000000002">Approve Repair Patch?</tspan></text>
+</g>
+<g class="node" data-id="KeepOld" data-label="Keep Previous Code Version" data-shape="rectangle">
+  <rect x="1286.1645" y="1450.205" width="213.12099999999995" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1392.7250000000001" y="1468.655" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Keep Previous Code Version</text>
+</g>
+</svg>
