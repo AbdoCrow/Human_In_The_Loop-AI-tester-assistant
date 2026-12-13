@@ -373,6 +373,15 @@ async def run_section_f_live(audit: AuditRunner) -> None:
     from runner.inspection import inspect_page
 
     shot_dir = (audit.report_dir / "screenshots") if audit.report_dir else None
+    try:
+        provider_name = prov.resolve_provider_name()
+        p_model = prov.resolve_model_for_role("planner", provider_name=provider_name)
+        c_model = prov.resolve_model_for_role("coder", provider_name=provider_name)
+        print(f"  [LIVE CFG] provider={provider_name} planner={p_model} coder={c_model}", flush=True)
+    except Exception as exc:
+        audit.record("G. Live E2E", "Model provider configuration", "FAIL", f"{type(exc).__name__}: {exc}")
+        return
+
     srv, port = _start_demo_server()
     base = f"http://127.0.0.1:{port}"
     try:
@@ -416,6 +425,15 @@ async def run_section_f_live(audit: AuditRunner) -> None:
             return st, f"stage={wf['stage']} tools={len(wf.get('tool_audit_log', []))} tokens={wf['usage'].get('total_tokens')}", wf
 
         wf_ambig = await audit.safe_async("G. Live E2E", "Planner ambiguous goal -> clarification", _planner_ambig)
+        last_res = audit.results[-1]
+        if last_res.status == "FAIL" and "ModelProviderError" in last_res.detail:
+            audit.record(
+                "G. Live E2E",
+                "Remaining live LLM stages",
+                "SKIP",
+                f"provider `{provider_name}` unreachable/misconfigured (set MODEL_PROVIDER/API key or start Ollama)",
+            )
+            return
 
         async def _planner_inject():
             poisoned = [dict(e) for e in v1]
