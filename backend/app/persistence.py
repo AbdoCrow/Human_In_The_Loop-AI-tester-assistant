@@ -1,3 +1,4 @@
+import hashlib
 import json
 import sqlite3
 import threading
@@ -5,7 +6,18 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from typing import Literal
+from uuid import uuid4
 
+from backend.app.schemas.artifacts import (
+    ApprovalStatus,
+    ArtifactType,
+    ArtifactVersionDetail,
+    ArtifactVersionSummary,
+    InspectionSnapshot,
+    SourceAction,
+    ValidationReport,
+)
 from backend.app.schemas.inspection import InspectionResponse
 from backend.app.schemas.sessions import Session
 from backend.app.schemas.model_usage import ModelCallRecord, ModelUsage, ModelUsageSummary
@@ -248,6 +260,18 @@ class InspectionNotFoundError(LookupError):
     pass
 
 
+class SnapshotNotFoundError(LookupError):
+    pass
+
+
+class ArtifactVersionNotFoundError(LookupError):
+    pass
+
+
+class ApprovalGateError(ValueError):
+    """A version cannot be created or decided in the requested approval state."""
+
+
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
@@ -260,6 +284,74 @@ def _usage_filter(session_id: str, inspection_id: str | None) -> tuple[str, list
         params.append(inspection_id)
 
     return condition, params
+
+def _sha256(text: str) -> str:
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _canonical_json(value: object) -> str:
+    # Stable key order so identical content always hashes identically.
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+
+
+def _parse_datetime(value: str | None) -> datetime | None:
+    return datetime.fromisoformat(value) if value else None
+
+
+_SNAPSHOT_COLUMNS = """
+    snapshot_id, session_id, source_inspection_id, url,
+    created_at, content_sha256, data
+"""
+
+_VERSION_SUMMARY_COLUMNS = """
+    version_id, session_id, inspection_id, snapshot_id, artifact_type,
+    version_number, parent_version_id, restored_from_version_id,
+    source_action, approval_status, approved_at, created_at
+"""
+
+_VERSION_DETAIL_COLUMNS = _VERSION_SUMMARY_COLUMNS + ", content, canonical_text, validation"
+
+
+def _snapshot_from_row(row: tuple) -> InspectionSnapshot:
+    return InspectionSnapshot(
+        snapshot_id=row[0],
+        session_id=row[1],
+        source_inspection_id=row[2],
+        url=row[3],
+        created_at=datetime.fromisoformat(row[4]),
+        content_sha256=row[5],
+        inspection=InspectionResponse.model_validate_json(row[6]),
+    )
+
+
+def _version_summary_fields(row: tuple) -> dict[str, object]:
+    return {
+        "version_id": row[0],
+        "session_id": row[1],
+        "inspection_id": row[2],
+        "snapshot_id": row[3],
+        "artifact_type": row[4],
+        "version_number": row[5],
+        "parent_version_id": row[6],
+        "restored_from_version_id": row[7],
+        "source_action": row[8],
+        "approval_status": row[9],
+        "approved_at": _parse_datetime(row[10]),
+        "created_at": datetime.fromisoformat(row[11]),
+    }
+
+
+def _version_summary_from_row(row: tuple) -> ArtifactVersionSummary:
+    return ArtifactVersionSummary(**_version_summary_fields(row))
+
+
+def _version_detail_from_row(row: tuple) -> ArtifactVersionDetail:
+    return ArtifactVersionDetail(
+        **_version_summary_fields(row),
+        content=json.loads(row[12]),
+        canonical_text=row[13],
+        validation=ValidationReport.model_validate_json(row[14]) if row[14] else None,
+    )
 
 class SessionRepository:
     """Saves and loads sessions, inspections, tester scope and messages in SQLite."""
@@ -615,3 +707,283 @@ class SessionRepository:
             tokens_estimated=bool(estimated),
             average_response_time_ms=average_time,
         )
+
+
+    # Phase 2: frozen inspection snapshots
+    def freeze_snapshot(self, session_id: str, inspection_id: str) -> InspectionSnapshot:
+        """Freeze the inspection's current data; reuse an identical earlier snapshot."""
+        with self._transaction() as connection:
+            self._require_session(connection, session_id)
+            row = connection.execute(
+                "SELECT url, data FROM inspections WHERE inspection_id = ? AND session_id = ?",
+                (inspection_id, session_id),
+            ).fetchone()
+
+            if row is None:
+                raise InspectionNotFoundError(inspection_id)
+
+            url, data = row
+            digest = _sha256(data)
+            existing = connection.execute(
+                f"""
+                SELECT {_SNAPSHOT_COLUMNS} FROM inspection_snapshots
+                WHERE session_id = ? AND source_inspection_id = ? AND content_sha256 = ?
+                ORDER BY created_at LIMIT 1
+                """,
+                (session_id, inspection_id, digest),
+            ).fetchone()
+
+            if existing is not None:
+                return _snapshot_from_row(existing)
+
+            snapshot_id = uuid4().hex
+            created_at = _now()
+            connection.execute(
+                f"""
+                INSERT INTO inspection_snapshots ({_SNAPSHOT_COLUMNS})
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (snapshot_id, session_id, inspection_id, url, created_at, digest, data),
+            )
+
+        return _snapshot_from_row(
+            (snapshot_id, session_id, inspection_id, url, created_at, digest, data)
+        )
+
+    def get_snapshot(self, session_id: str, snapshot_id: str) -> InspectionSnapshot | None:
+        with self._transaction() as connection:
+            row = connection.execute(
+                f"""
+                SELECT {_SNAPSHOT_COLUMNS} FROM inspection_snapshots
+                WHERE snapshot_id = ? AND session_id = ?
+                """,
+                (snapshot_id, session_id),
+            ).fetchone()
+
+        return _snapshot_from_row(row) if row else None
+
+    # immutable artifact versions
+    def _require_version_link(
+        self,
+        connection: sqlite3.Connection,
+        session_id: str,
+        version_id: str,
+        artifact_type: ArtifactType,
+    ) -> None:
+        row = connection.execute(
+            """
+            SELECT 1 FROM artifact_versions
+            WHERE version_id = ? AND session_id = ? AND artifact_type = ?
+            """,
+            (version_id, session_id, artifact_type),
+        ).fetchone()
+
+        if row is None:
+            raise ArtifactVersionNotFoundError(version_id)
+
+    def _select_version(
+        self,
+        connection: sqlite3.Connection,
+        session_id: str,
+        version_id: str,
+    ) -> tuple | None:
+        return connection.execute(
+            f"""
+            SELECT {_VERSION_DETAIL_COLUMNS} FROM artifact_versions
+            WHERE version_id = ? AND session_id = ?
+            """,
+            (version_id, session_id),
+        ).fetchone()
+
+    def create_artifact_version(
+        self,
+        session_id: str,
+        *,
+        artifact_type: ArtifactType,
+        inspection_id: str,
+        source_action: SourceAction,
+        content: dict[str, object],
+        canonical_text: str,
+        snapshot_id: str | None = None,
+        validation: ValidationReport | None = None,
+        approval_status: ApprovalStatus = "pending_review",
+        parent_version_id: str | None = None,
+        restored_from_version_id: str | None = None,
+    ) -> ArtifactVersionDetail:
+        """Append a new immutable head version with the next version number."""
+        if approval_status == "rejected":
+            raise ApprovalGateError("A version cannot be created already rejected.")
+        if artifact_type == "playwright_code" and approval_status != "pending_review":
+            raise ApprovalGateError("Code versions are always created pending review.")
+
+        content_json = _canonical_json(content)
+        approved_at = _now() if approval_status == "approved" else None
+
+        with self._transaction() as connection:
+            self._require_session(connection, session_id)
+
+            if snapshot_id is not None:
+                snapshot_row = connection.execute(
+                    "SELECT 1 FROM inspection_snapshots WHERE snapshot_id = ? AND session_id = ?",
+                    (snapshot_id, session_id),
+                ).fetchone()
+                if snapshot_row is None:
+                    raise SnapshotNotFoundError(snapshot_id)
+
+            for linked_id in (parent_version_id, restored_from_version_id):
+                if linked_id is not None:
+                    self._require_version_link(connection, session_id, linked_id, artifact_type)
+
+            # Safe without a race: the repository lock serialises all writers.
+            next_number = connection.execute(
+                """
+                SELECT COALESCE(MAX(version_number), 0) + 1 FROM artifact_versions
+                WHERE session_id = ? AND artifact_type = ?
+                """,
+                (session_id, artifact_type),
+            ).fetchone()[0]
+
+            version_id = uuid4().hex
+            connection.execute(
+                """
+                INSERT INTO artifact_versions (
+                    version_id, session_id, inspection_id, snapshot_id, artifact_type,
+                    version_number, parent_version_id, restored_from_version_id,
+                    source_action, approval_status, approved_at, created_at,
+                    content, canonical_text, content_sha256, validation
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    version_id,
+                    session_id,
+                    inspection_id,
+                    snapshot_id,
+                    artifact_type,
+                    next_number,
+                    parent_version_id,
+                    restored_from_version_id,
+                    source_action,
+                    approval_status,
+                    approved_at,
+                    _now(),
+                    content_json,
+                    canonical_text,
+                    _sha256(content_json),
+                    validation.model_dump_json() if validation else None,
+                ),
+            )
+            row = self._select_version(connection, session_id, version_id)
+
+        return _version_detail_from_row(row)
+
+    def list_artifact_versions(
+        self,
+        session_id: str,
+        artifact_type: ArtifactType,
+    ) -> list[ArtifactVersionSummary]:
+        """All versions of one artifact type, newest first."""
+        with self._transaction() as connection:
+            self._require_session(connection, session_id)
+            rows = connection.execute(
+                f"""
+                SELECT {_VERSION_SUMMARY_COLUMNS} FROM artifact_versions
+                WHERE session_id = ? AND artifact_type = ?
+                ORDER BY version_number DESC
+                """,
+                (session_id, artifact_type),
+            ).fetchall()
+
+        return [_version_summary_from_row(row) for row in rows]
+
+    def get_artifact_version(
+        self,
+        session_id: str,
+        artifact_type: ArtifactType,
+        version_number: int,
+    ) -> ArtifactVersionDetail | None:
+        with self._transaction() as connection:
+            row = connection.execute(
+                f"""
+                SELECT {_VERSION_DETAIL_COLUMNS} FROM artifact_versions
+                WHERE session_id = ? AND artifact_type = ? AND version_number = ?
+                """,
+                (session_id, artifact_type, version_number),
+            ).fetchone()
+
+        return _version_detail_from_row(row) if row else None
+
+    def get_artifact_version_by_id(
+        self,
+        session_id: str,
+        version_id: str,
+    ) -> ArtifactVersionDetail | None:
+        with self._transaction() as connection:
+            row = self._select_version(connection, session_id, version_id)
+
+        return _version_detail_from_row(row) if row else None
+
+    def get_head_artifact_version(
+        self,
+        session_id: str,
+        artifact_type: ArtifactType,
+    ) -> ArtifactVersionDetail | None:
+        with self._transaction() as connection:
+            row = connection.execute(
+                f"""
+                SELECT {_VERSION_DETAIL_COLUMNS} FROM artifact_versions
+                WHERE session_id = ? AND artifact_type = ?
+                ORDER BY version_number DESC LIMIT 1
+                """,
+                (session_id, artifact_type),
+            ).fetchone()
+
+        return _version_detail_from_row(row) if row else None
+
+    def decide_artifact_version(
+        self,
+        session_id: str,
+        version_id: str,
+        decision: Literal["approve", "reject"],
+        note: str | None = None,
+    ) -> ArtifactVersionDetail:
+        """Record the single human approval decision bound to this exact version."""
+        with self._transaction() as connection:
+            row = self._select_version(connection, session_id, version_id)
+
+            if row is None:
+                raise ArtifactVersionNotFoundError(version_id)
+
+            current = _version_detail_from_row(row)
+
+            if current.approval_status != "pending_review":
+                raise ApprovalGateError(
+                    f"Version {current.version_number} is already {current.approval_status}."
+                )
+
+            if (
+                decision == "approve"
+                and current.artifact_type == "playwright_code"
+                and (current.validation is None or not current.validation.passed)
+            ):
+                raise ApprovalGateError(
+                    "Code that failed pre-execution validation cannot be approved."
+                )
+
+            approved = decision == "approve"
+            connection.execute(
+                """
+                UPDATE artifact_versions
+                SET approval_status = ?, approved_at = ?, approval_note = ?
+                WHERE version_id = ? AND approval_status = 'pending_review'
+                """,
+                (
+                    "approved" if approved else "rejected",
+                    _now() if approved else None,
+                    note,
+                    version_id,
+                ),
+            )
+            row = self._select_version(connection, session_id, version_id)
+
+        return _version_detail_from_row(row)
