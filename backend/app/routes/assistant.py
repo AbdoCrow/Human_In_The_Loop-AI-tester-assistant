@@ -1,7 +1,6 @@
 import asyncio
 import json
-from weakref import WeakValueDictionary
-
+from backend.app.routes.common import session_lock
 from fastapi import APIRouter, HTTPException, Request
 
 from backend.app.model_adapter import ModelOutputError, OllamaError
@@ -13,7 +12,6 @@ from backend.app.versioning import build_test_plan_content, render_canonical_tex
 
 
 router = APIRouter()
-session_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 def public_workflow(workflow: dict) -> dict:
@@ -109,7 +107,7 @@ async def get_workflow(session_id: str, inspection_id: str, request: Request):
 
 @router.post("/sessions/{session_id}/assistant")
 async def update_workflow(session_id: str, payload: WorkflowRequest, request: Request):
-    lock = session_locks.setdefault(session_id, asyncio.Lock())
+    lock = session_lock(session_id)
     async with lock:
         session = require_session(request, session_id)
         inspection = next(
