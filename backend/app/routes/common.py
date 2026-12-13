@@ -24,9 +24,15 @@ from backend.app.schemas.artifacts import (
     ApprovalDecisionRequest,
     ArtifactType,
     ArtifactVersionDetail,
+    CodeArtifactPayload,
     InspectionSnapshot,
 )
 from backend.app.schemas.model_usage import AgentRole, ModelUsage
+
+
+# Stored inside code version content (not in canonical text) so revise, edit and
+# execution can check against the approved plan's test IDs.
+PLAN_LINK_KEY = "plan_version_id"
 
 
 # One lock per session serialises read-head-then-write sequences
@@ -173,3 +179,24 @@ class ModelCallRecorder:
         return self._repository.link_model_calls_to_version(
             self._session_id, self.call_ids, version_id,
         )
+
+
+def code_payload(version: ArtifactVersionDetail) -> CodeArtifactPayload:
+    """The runnable POM + spec of a code version (extra keys like the plan link dropped)."""
+    return CodeArtifactPayload.model_validate(version.content)
+
+
+def plan_test_ids(
+    repository: SessionRepository,
+    session_id: str,
+    code_version: ArtifactVersionDetail,
+) -> list[str]:
+    """Test IDs of the approved plan this code was generated from ([] if unknown)."""
+    plan_id = code_version.content.get(PLAN_LINK_KEY)
+    plan = (
+        repository.get_artifact_version_by_id(session_id, plan_id)
+        if isinstance(plan_id, str) else None
+    )
+    if plan is None or plan.artifact_type != "test_plan":
+        return []
+    return [str(case["test_id"]) for case in plan.content.get("test_cases") or []]

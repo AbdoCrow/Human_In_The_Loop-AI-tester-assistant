@@ -12,10 +12,13 @@ from backend.app.agents.code_graph import CodeWorkflowResult, run_code_workflow
 from backend.app.model_adapter import ModelOutputError, OllamaError
 from backend.app.persistence import SessionRepository
 from backend.app.routes.common import (
+    PLAN_LINK_KEY,
     ModelCallRecorder,
+    code_payload,
     decide_version,
     frozen_elements,
     get_repository,
+    plan_test_ids,
     repository_errors,
     require_snapshot,
     require_version,
@@ -40,33 +43,11 @@ from backend.app.versioning import render_canonical_text
 
 router = APIRouter(tags=["code"])
 
-# Stored inside code version content (not in canonical text) so revise/edit can
-# validate against the approved plan's test IDs.
-PLAN_LINK_KEY = "plan_version_id"
 _MAX_TRACEBACK_CHARS = 4000
 _MAX_STDERR_CHARS = 2000
 
 
 # Helpers
-
-def code_payload(version: ArtifactVersionDetail) -> CodeArtifactPayload:
-    return CodeArtifactPayload.model_validate(version.content)
-
-
-def plan_test_ids(
-    repository: SessionRepository,
-    session_id: str,
-    code_version: ArtifactVersionDetail,
-) -> list[str]:
-    plan_id = code_version.content.get(PLAN_LINK_KEY)
-    plan = (
-        repository.get_artifact_version_by_id(session_id, plan_id)
-        if isinstance(plan_id, str) else None
-    )
-    if plan is None or plan.artifact_type != "test_plan":
-        return []
-    return [str(case["test_id"]) for case in plan.content.get("test_cases") or []]
-
 
 def failure_context_from_run(run: ExecutionRunDetail) -> dict[str, object]:
     """Compact failure evidence for the Coder (no screenshots, bounded text)."""
@@ -98,7 +79,7 @@ async def run_coder(**kwargs) -> CodeWorkflowResult:
     except OllamaError as error:
         raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
     except ValueError as error:  # includes LocatorRegistryError
-        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, detail=str(error)) from error
+        raise HTTPException(422, detail=str(error)) from error
 
     if result.artifact is None or result.validation is None:
         raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail="The Coder Agent returned no code.")
