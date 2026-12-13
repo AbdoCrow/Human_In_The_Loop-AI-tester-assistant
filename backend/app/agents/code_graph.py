@@ -57,6 +57,7 @@ class CodeGraphState(TypedDict, total=False):
     session_id: str
     inspection_id: str
     tool_context: ToolContext | None
+    scoped_elements: list[dict[str, object]]
     tool_audit_log: list[ToolAuditEntry]
     attempt: int
     draft: CodeArtifactPayload | None
@@ -79,9 +80,18 @@ def _resolve_selected_ids_for_tools(state: CodeGraphState) -> tuple[str, ...]:
     elif mode == "revise" and state.get("current_code") is not None:
         ids.extend(eid for eid in state["current_code"].element_bindings.values() if eid in available)
     elif mode == "repair":
+        # Include confirmed replacement IDs plus unique rescan elements so unchanged POM bindings stay grounded.
         for item in state.get("confirmed_changes", []):
             if item.recommended_candidate and item.recommended_candidate.rescan_element_id in available:
                 ids.append(item.recommended_candidate.rescan_element_id)
+        for el in state["frozen_elements"]:
+            if (
+                isinstance(el, dict)
+                and el.get("element_id")
+                and not isinstance(el.get("match_count"), bool)
+                and el.get("match_count") == 1
+            ):
+                ids.append(str(el["element_id"]))
 
     if not ids:
         ids = [
@@ -110,14 +120,18 @@ def load_evidence(state: CodeGraphState) -> dict[str, object]:
         )
 
     dispatcher = ScopedToolDispatcher(context=ctx, agent_role="coder")
-    dispatcher.call("get_selected_elements")
+    selected_bundle = dispatcher.call("get_selected_elements")
+    scoped_elements = list(selected_bundle["elements"])
     if ctx.selected_element_ids:
         try:
             dispatcher.call("get_verified_locator_map")
         except LocatorRegistryError:
             pass
 
-    updates: dict[str, object] = {"tool_audit_log": list(dispatcher.audit_log)}
+    updates: dict[str, object] = {
+        "scoped_elements": scoped_elements,
+        "tool_audit_log": list(dispatcher.audit_log),
+    }
     if state["mode"] == "revise":
         latest = dispatcher.call("get_latest_execution_result")
         updates["tool_audit_log"] = list(dispatcher.audit_log)
@@ -149,11 +163,17 @@ async def run_coder(state: CodeGraphState) -> dict[str, object]:
         "save_usage": record_usage,
     }
 
+    scoped_elements = (
+        state["scoped_elements"]
+        if "scoped_elements" in state
+        else state["frozen_elements"]
+    )
+
     if mode == "generate":
         draft = await generate_pom_code(
             approved_cases=state.get("approved_cases", []),
             confirmed_rules=state.get("confirmed_rules", []),
-            frozen_elements=state["frozen_elements"],
+            frozen_elements=scoped_elements,
             **shared,
         )
     elif mode == "revise":
@@ -163,7 +183,7 @@ async def run_coder(state: CodeGraphState) -> dict[str, object]:
         draft = await revise_pom_code(
             current_code=current,
             feedback=state.get("feedback") or "",
-            frozen_elements=state["frozen_elements"],
+            frozen_elements=scoped_elements,
             failure_context=state.get("failure_context"),
             **shared,
         )
@@ -174,7 +194,7 @@ async def run_coder(state: CodeGraphState) -> dict[str, object]:
         draft = await propose_maintenance_repair(
             current_code=current,
             confirmed_changes=state.get("confirmed_changes", []),
-            rescan_elements=state["frozen_elements"],
+            rescan_elements=scoped_elements,
             **shared,
         )
     else:
@@ -190,9 +210,14 @@ def validate_code(state: CodeGraphState) -> dict[str, object]:
         raise ValueError("No generated code draft available to validate.")
 
     mode = state["mode"]
+    scoped_elements = (
+        state["scoped_elements"]
+        if "scoped_elements" in state
+        else state["frozen_elements"]
+    )
     report = validate_generated_code(
         draft,
-        state["frozen_elements"],
+        scoped_elements,
         state.get("expected_test_ids", []),
         previous_code=state.get("current_code"),
         strict_assertions=(mode == "repair"),

@@ -240,6 +240,75 @@ class CodeGraphStage7Tests(unittest.TestCase):
         self.assertTrue(result.validation.assertions_intact)
         self.assertEqual(result.attempts, 2)
 
+    def test_tool_context_selected_element_ids_constrains_coder_and_validator_scope(self):
+        seen_element_ids: list[list[str]] = []
+        e1_only_artifact = CodeArtifactPayload(
+            page_object_filename="pages/login_page.py",
+            page_object_code=(
+                "from playwright.sync_api import Page\n\n"
+                "class LoginPage:\n"
+                "    def __init__(self, page: Page) -> None:\n"
+                "        self.page = page\n"
+                '        self.email_textbox = self.page.get_by_test_id("login-email")\n'
+            ),
+            test_spec_filename="tests/test_login.py",
+            test_spec_code=(
+                "from playwright.sync_api import Page, expect\n"
+                "from pages.login_page import LoginPage\n\n"
+                "def test_tc_001_email(page: Page) -> None:\n"
+                "    lp = LoginPage(page)\n"
+                '    expect(lp.email_textbox).to_have_value("")\n'
+            ),
+            element_bindings={"email_textbox": "E1"},
+        )
+
+        async def fake_generate(**kwargs):
+            seen_element_ids.append([str(e["element_id"]) for e in kwargs["frozen_elements"]])
+            kwargs["save_usage"](_fake_usage(1))
+            return e1_only_artifact
+
+        scoped_ctx = ToolContext(
+            session_id="sess-1",
+            inspection_id="insp-1",
+            url="http://127.0.0.1:8080/v1/",
+            captured_at="2026-12-13T00:00:00Z",
+            frozen_elements=tuple(FROZEN_ELEMENTS),
+            selected_element_ids=("E1",),
+        )
+        with patch("backend.app.agents.code_graph.generate_pom_code", side_effect=fake_generate):
+            result = asyncio.run(
+                run_code_workflow(
+                    mode="generate",
+                    target_url="http://127.0.0.1:8080/v1/",
+                    frozen_elements=FROZEN_ELEMENTS,
+                    expected_test_ids=["TC-001"],
+                    approved_cases=[{"test_id": "TC-001", "element_ids": ["E1"]}],
+                    tool_context=scoped_ctx,
+                )
+            )
+        self.assertTrue(result.validation.passed)
+        self.assertEqual(seen_element_ids, [["E1"]])
+
+        # Referencing unselected E2 must fail Layer 4 validation under the scoped ToolContext.
+        async def fake_out_of_scope(**kwargs):
+            kwargs["save_usage"](_fake_usage(1))
+            return VALID_ARTIFACT
+
+        with patch("backend.app.agents.code_graph.generate_pom_code", side_effect=fake_out_of_scope):
+            blocked = asyncio.run(
+                run_code_workflow(
+                    mode="generate",
+                    target_url="http://127.0.0.1:8080/v1/",
+                    frozen_elements=FROZEN_ELEMENTS,
+                    expected_test_ids=["TC-001"],
+                    approved_cases=[{"test_id": "TC-001", "element_ids": ["E1"]}],
+                    tool_context=scoped_ctx,
+                    max_retries=0,
+                )
+            )
+        self.assertFalse(blocked.validation.passed)
+        self.assertFalse(blocked.validation.locators_verified)
+
 
 class ScopedToolsStage7Tests(unittest.TestCase):
     def _context(self) -> ToolContext:
