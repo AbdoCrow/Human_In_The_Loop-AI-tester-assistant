@@ -206,6 +206,28 @@ def compute_artifact_diff(
     )
 
 
+def unified_text_diff(
+    from_text: str,
+    to_text: str,
+    *,
+    from_label: str,
+    to_label: str,
+    context_lines: int = DEFAULT_CONTEXT_LINES,
+) -> str:
+    """Plain unified diff with custom labels (e.g. current version vs. proposed repair)."""
+    lines = list(
+        difflib.unified_diff(
+            _normalize_newlines(from_text).splitlines(),
+            _normalize_newlines(to_text).splitlines(),
+            fromfile=from_label,
+            tofile=to_label,
+            n=max(0, context_lines),
+            lineterm="",
+        )
+    )
+    return "\n".join(lines) + ("\n" if lines else "")
+
+
 # Restore
 
 def prepare_restored_artifact(

@@ -399,6 +399,7 @@ _REPORT_IDENTITY_FIELDS = (
     "session_id",
     "baseline_snapshot_id",
     "rescan_inspection_id",
+    "rescan_snapshot_id",
     "code_version_id",
     "created_at",
 )
