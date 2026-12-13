@@ -24,7 +24,9 @@ from backend.app.schemas.artifacts import (
     ApprovalDecisionRequest,
     ArtifactType,
     ArtifactVersionDetail,
+    InspectionSnapshot,
 )
+from backend.app.schemas.model_usage import AgentRole, ModelUsage
 
 
 # One lock per session serialises read-head-then-write sequences
@@ -110,4 +112,64 @@ def decide_version(
     with repository_errors():
         return repository.decide_artifact_version(
             session_id, version.version_id, payload.decision, payload.note,
+        )
+
+
+def require_snapshot(
+    repository: SessionRepository,
+    session_id: str,
+    snapshot_id: str | None,
+) -> InspectionSnapshot:
+    """Frozen evidence a version was built from; 409 if a version has none."""
+    snapshot = repository.get_snapshot(session_id, snapshot_id) if snapshot_id else None
+    if snapshot is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            detail="This version has no frozen evidence snapshot. "
+                   "Regenerate it from an approved test plan.",
+        )
+    return snapshot
+
+
+def frozen_elements(snapshot: InspectionSnapshot) -> list[dict[str, object]]:
+    """Element dicts (including extra discovery fields) exactly as frozen."""
+    return [element.model_dump() for element in snapshot.inspection.elements]
+
+
+class ModelCallRecorder:
+    """`save_usage` callback that stores every model call as it happens and later
+    attributes all of them (retries included) to the version they produced."""
+
+    def __init__(
+        self,
+        repository: SessionRepository,
+        session_id: str,
+        inspection_id: str | None,
+        element_ids: list[str],
+        purpose: str,
+        agent_role: AgentRole = "coder",
+    ):
+        self._repository = repository
+        self._session_id = session_id
+        self._inspection_id = inspection_id
+        self._element_ids = list(element_ids)
+        self._purpose = purpose
+        self._agent_role = agent_role
+        self.call_ids: list[int] = []
+
+    def __call__(self, usage: ModelUsage) -> None:
+        self.call_ids.append(
+            self._repository.add_model_call(
+                self._session_id,
+                usage,
+                self._inspection_id,
+                self._element_ids,
+                self._purpose,
+                agent_role=self._agent_role,
+            )
+        )
+
+    def link(self, version_id: str) -> int:
+        return self._repository.link_model_calls_to_version(
+            self._session_id, self.call_ids, version_id,
         )

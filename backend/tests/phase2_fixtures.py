@@ -43,12 +43,13 @@ def make_inspection(
     inspection_id: str = "i1",
     url: str = "http://127.0.0.1:8000/v1",
     scroll_y: float = 0.0,
+    elements: list[dict] | None = None,
 ) -> InspectionResponse:
     return InspectionResponse(
         inspection_id=inspection_id,
         url=url,
         inspected_at=datetime.now(timezone.utc),
-        elements=[{
+        elements=elements or [{
             "element_id": "E1",
             "label": "button Login",
             "role": "button",
@@ -96,10 +97,15 @@ class Phase2Env:
         self.repo.close()
         self.folder.cleanup()
 
-    def seed_session(self, session_id: str = "s1", inspection_id: str | None = None) -> None:
+    def seed_session(
+        self,
+        session_id: str = "s1",
+        inspection_id: str | None = None,
+        elements: list[dict] | None = None,
+    ) -> None:
         inspection_id = inspection_id or f"i-{session_id}"
         self.repo.create_session(session_id)
-        self.repo.add_inspection(session_id, make_inspection(inspection_id))
+        self.repo.add_inspection(session_id, make_inspection(inspection_id, elements=elements))
         self.repo.update_session_state(session_id, inspection_id, ["E1"], "Login works")
         self.inspections[session_id] = inspection_id
         self.snapshots[session_id] = self.repo.freeze_snapshot(session_id, inspection_id).snapshot_id

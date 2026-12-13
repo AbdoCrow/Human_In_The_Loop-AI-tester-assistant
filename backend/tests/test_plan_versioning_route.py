@@ -10,7 +10,7 @@ from types import SimpleNamespace
 from backend.app.persistence import SessionRepository
 from backend.app.routes.assistant import selected_context, update_workflow
 from backend.app.schemas.inspection import InspectionResponse
-from backend.app.schemas.workflow import TestCase, WorkflowRequest
+from backend.app.schemas.workflow import TestCase as WorkflowTestCase, WorkflowRequest
 
 
 CASE = {
@@ -86,7 +86,7 @@ class PlanVersioningRouteTests(unittest.TestCase):
         payload = WorkflowRequest(
             action="approve_cases",
             revision=revision,
-            approved_cases=[TestCase(**case) for case in cases],
+            approved_cases=[WorkflowTestCase(**case) for case in cases],
         )
         return asyncio.run(update_workflow("s1", payload, self.request))
 
