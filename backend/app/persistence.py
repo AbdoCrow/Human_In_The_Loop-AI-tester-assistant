@@ -6,7 +6,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Literal
+from typing import Literal, get_args
 from uuid import uuid4
 
 from backend.app.schemas.artifacts import (
@@ -18,9 +18,22 @@ from backend.app.schemas.artifacts import (
     SourceAction,
     ValidationReport,
 )
+
+from backend.app.schemas.execution import (
+    ExecutionCaseResult,
+    ExecutionRunDetail,
+    ExecutionRunSummary,
+)
+
+from backend.app.schemas.maintenance import MaintenanceReportResponse
 from backend.app.schemas.inspection import InspectionResponse
 from backend.app.schemas.sessions import Session
-from backend.app.schemas.model_usage import ModelCallRecord, ModelUsage, ModelUsageSummary
+from backend.app.schemas.model_usage import (
+    AgentRole,
+    ModelCallRecord,
+    ModelUsage,
+    ModelUsageSummary,
+)
 
 
 SCHEMA = """
@@ -267,6 +280,9 @@ class SnapshotNotFoundError(LookupError):
 class ArtifactVersionNotFoundError(LookupError):
     pass
 
+class MaintenanceReportNotFoundError(LookupError):
+    pass
+
 
 class ApprovalGateError(ValueError):
     """A version cannot be created or decided in the requested approval state."""
@@ -352,6 +368,40 @@ def _version_detail_from_row(row: tuple) -> ArtifactVersionDetail:
         canonical_text=row[13],
         validation=ValidationReport.model_validate_json(row[14]) if row[14] else None,
     )
+
+_RUN_SUMMARY_COLUMNS = """
+    run_id, session_id, code_version_id, target_url, status, started_at,
+    finished_at, execution_duration_ms, passed_count, failed_count, total_count
+"""
+
+_RUN_DETAIL_COLUMNS = _RUN_SUMMARY_COLUMNS + ", stdout, stderr, blocked_origins"
+
+
+def _run_summary_fields(row: tuple) -> dict[str, object]:
+    return {
+        "run_id": row[0],
+        "session_id": row[1],
+        "code_version_id": row[2],
+        "target_url": row[3],
+        "status": row[4],
+        "started_at": datetime.fromisoformat(row[5]),
+        "finished_at": _parse_datetime(row[6]),
+        "execution_duration_ms": row[7],
+        "passed_count": row[8],
+        "failed_count": row[9],
+        "total_count": row[10],
+    }
+
+
+# Fields of a maintenance report that identify it and its evidence; never change.
+_REPORT_IDENTITY_FIELDS = (
+    "report_id",
+    "session_id",
+    "baseline_snapshot_id",
+    "rescan_inspection_id",
+    "code_version_id",
+    "created_at",
+)
 
 class SessionRepository:
     """Saves and loads sessions, inspections, tester scope and messages in SQLite."""
@@ -606,17 +656,27 @@ class SessionRepository:
         inspection_id: str | None = None,
         element_ids: list[str] | None = None,
         purpose: str | None = None,
+        *,
+        agent_role: AgentRole | None = None,
+        artifact_version_id: str | None = None,
     ) -> int:
+        if agent_role is not None and agent_role not in get_args(AgentRole):
+            raise ValueError(f"Unknown agent role: {agent_role!r}")
+
         with self._transaction() as connection:
             self._require_session(connection, session_id)
+            if artifact_version_id is not None:
+                self._require_version_link(connection, session_id, artifact_version_id)
+
             cursor = connection.execute(
                 """
                 INSERT INTO model_calls (
                     session_id, inspection_id, element_ids, purpose, created_at,
                     model, provider, setup, prompt_tokens, completion_tokens,
-                    total_tokens, tokens_estimated, response_time_ms, reused
+                    total_tokens, tokens_estimated, response_time_ms, reused,
+                    agent_role, artifact_version_id
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     session_id,
@@ -633,6 +693,8 @@ class SessionRepository:
                     int(usage.tokens_estimated),
                     usage.response_time_ms,
                     int(usage.reused),
+                    agent_role,
+                    artifact_version_id,
                 ),
             )
             return cursor.lastrowid
@@ -650,7 +712,7 @@ class SessionRepository:
                 SELECT call_id, session_id, inspection_id, element_ids, purpose,
                        created_at, model, provider, setup, prompt_tokens,
                        completion_tokens, total_tokens, tokens_estimated,
-                       response_time_ms, reused
+                       response_time_ms, reused, agent_role, artifact_version_id
                 FROM model_calls WHERE {condition} ORDER BY call_id
                 """,
                 params,
@@ -673,9 +735,34 @@ class SessionRepository:
                 tokens_estimated=bool(row[12]),
                 response_time_ms=row[13],
                 reused=bool(row[14]),
+                agent_role=row[15],
+                artifact_version_id=row[16],
             )
             for row in rows
         ]
+
+    def link_model_calls_to_version(
+        self,
+        session_id: str,
+        call_ids: list[int],
+        version_id: str,
+    ) -> int:
+        """Attribute already-recorded calls to the version they produced (set once)."""
+        if not call_ids:
+            return 0
+
+        placeholders = ", ".join("?" for _ in call_ids)
+        with self._transaction() as connection:
+            self._require_version_link(connection, session_id, version_id)
+            cursor = connection.execute(
+                f"""
+                UPDATE model_calls SET artifact_version_id = ?
+                WHERE session_id = ? AND artifact_version_id IS NULL
+                  AND call_id IN ({placeholders})
+                """,
+                (version_id, session_id, *call_ids),
+            )
+            return cursor.rowcount
 
     def get_usage_summary(
         self,
@@ -768,17 +855,17 @@ class SessionRepository:
         connection: sqlite3.Connection,
         session_id: str,
         version_id: str,
-        artifact_type: ArtifactType,
+        artifact_type: ArtifactType | None = None,
     ) -> None:
         row = connection.execute(
             """
-            SELECT 1 FROM artifact_versions
-            WHERE version_id = ? AND session_id = ? AND artifact_type = ?
+            SELECT artifact_type FROM artifact_versions
+            WHERE version_id = ? AND session_id = ?
             """,
-            (version_id, session_id, artifact_type),
+            (version_id, session_id),
         ).fetchone()
 
-        if row is None:
+        if row is None or (artifact_type is not None and row[0] != artifact_type):
             raise ArtifactVersionNotFoundError(version_id)
 
     def _select_version(
@@ -987,3 +1074,262 @@ class SessionRepository:
             row = self._select_version(connection, session_id, version_id)
 
         return _version_detail_from_row(row)
+
+    
+    # Phase 2: execution runs (browser time only)
+
+    def save_execution_run(self, session_id: str, run: ExecutionRunDetail) -> ExecutionRunDetail:
+        """Persist a finished run. Refuses runs of code that is not approved."""
+        if run.session_id != session_id:
+            raise ValueError("Execution run belongs to a different session.")
+
+        with self._transaction() as connection:
+            self._require_session(connection, session_id)
+            version_row = connection.execute(
+                """
+                SELECT approval_status FROM artifact_versions
+                WHERE version_id = ? AND session_id = ? AND artifact_type = 'playwright_code'
+                """,
+                (run.code_version_id, session_id),
+            ).fetchone()
+
+            if version_row is None:
+                raise ArtifactVersionNotFoundError(run.code_version_id)
+            if version_row[0] != "approved":
+                raise ApprovalGateError("Only approved code versions can have execution runs.")
+
+            connection.execute(
+                f"""
+                INSERT INTO execution_runs ({_RUN_DETAIL_COLUMNS})
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    run.run_id,
+                    session_id,
+                    run.code_version_id,
+                    run.target_url,
+                    run.status,
+                    run.started_at.isoformat(),
+                    run.finished_at.isoformat() if run.finished_at else None,
+                    run.execution_duration_ms,
+                    run.passed_count,
+                    run.failed_count,
+                    run.total_count,
+                    run.stdout,
+                    run.stderr,
+                    json.dumps(run.blocked_origins),
+                ),
+            )
+            connection.executemany(
+                """
+                INSERT INTO execution_case_results (
+                    run_id, position, test_id, title, status, duration_ms,
+                    error_message, traceback, screenshot_base64
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                [
+                    (
+                        run.run_id,
+                        position,
+                        case.test_id,
+                        case.title,
+                        case.status,
+                        case.duration_ms,
+                        case.error_message,
+                        case.traceback,
+                        case.screenshot_base64,
+                    )
+                    for position, case in enumerate(run.cases)
+                ],
+            )
+
+        return run
+
+    def list_execution_runs(self, session_id: str) -> list[ExecutionRunSummary]:
+        """Run summaries for a session, newest first."""
+        with self._transaction() as connection:
+            self._require_session(connection, session_id)
+            rows = connection.execute(
+                f"""
+                SELECT {_RUN_SUMMARY_COLUMNS} FROM execution_runs
+                WHERE session_id = ?
+                ORDER BY started_at DESC, rowid DESC
+                """,
+                (session_id,),
+            ).fetchall()
+
+        return [ExecutionRunSummary(**_run_summary_fields(row)) for row in rows]
+
+    def get_execution_run(self, session_id: str, run_id: str) -> ExecutionRunDetail | None:
+        with self._transaction() as connection:
+            row = connection.execute(
+                f"""
+                SELECT {_RUN_DETAIL_COLUMNS} FROM execution_runs
+                WHERE run_id = ? AND session_id = ?
+                """,
+                (run_id, session_id),
+            ).fetchone()
+
+            if row is None:
+                return None
+
+            case_rows = connection.execute(
+                """
+                SELECT test_id, title, status, duration_ms, error_message,
+                       traceback, screenshot_base64
+                FROM execution_case_results WHERE run_id = ? ORDER BY position
+                """,
+                (run_id,),
+            ).fetchall()
+
+        return ExecutionRunDetail(
+            **_run_summary_fields(row),
+            stdout=row[11],
+            stderr=row[12],
+            blocked_origins=json.loads(row[13]),
+            cases=[
+                ExecutionCaseResult(
+                    test_id=case[0],
+                    title=case[1],
+                    status=case[2],
+                    duration_ms=case[3],
+                    error_message=case[4],
+                    traceback=case[5],
+                    screenshot_base64=case[6],
+                )
+                for case in case_rows
+            ],
+        )
+
+    # Phase 2: maintenance reports
+    def save_maintenance_report(
+        self,
+        session_id: str,
+        report: MaintenanceReportResponse,
+    ) -> MaintenanceReportResponse:
+        if report.session_id != session_id:
+            raise ValueError("Maintenance report belongs to a different session.")
+
+        with self._transaction() as connection:
+            self._require_session(connection, session_id)
+
+            snapshot_row = connection.execute(
+                "SELECT 1 FROM inspection_snapshots WHERE snapshot_id = ? AND session_id = ?",
+                (report.baseline_snapshot_id, session_id),
+            ).fetchone()
+            if snapshot_row is None:
+                raise SnapshotNotFoundError(report.baseline_snapshot_id)
+
+            self._require_version_link(
+                connection, session_id, report.code_version_id, "playwright_code",
+            )
+            if report.applied_code_version_id is not None:
+                self._require_version_link(
+                    connection, session_id, report.applied_code_version_id, "playwright_code",
+                )
+
+            connection.execute(
+                """
+                INSERT INTO maintenance_reports (
+                    report_id, session_id, baseline_snapshot_id, rescan_inspection_id,
+                    code_version_id, status, created_at, updated_at, data,
+                    applied_code_version_id
+                )
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                (
+                    report.report_id,
+                    session_id,
+                    report.baseline_snapshot_id,
+                    report.rescan_inspection_id,
+                    report.code_version_id,
+                    report.status,
+                    report.created_at.isoformat(),
+                    _now(),
+                    report.model_dump_json(),
+                    report.applied_code_version_id,
+                ),
+            )
+
+        return report
+
+    def get_maintenance_report(
+        self,
+        session_id: str,
+        report_id: str,
+    ) -> MaintenanceReportResponse | None:
+        with self._transaction() as connection:
+            row = connection.execute(
+                "SELECT data FROM maintenance_reports WHERE report_id = ? AND session_id = ?",
+                (report_id, session_id),
+            ).fetchone()
+
+        return MaintenanceReportResponse.model_validate_json(row[0]) if row else None
+
+    def update_maintenance_report(
+        self,
+        session_id: str,
+        report: MaintenanceReportResponse,
+        *,
+        expected_status: str,
+        decision_note: str | None = None,
+    ) -> MaintenanceReportResponse:
+        """Compare-and-set update: applies only if the stored status is still `expected_status`."""
+        if report.session_id != session_id:
+            raise ValueError("Maintenance report belongs to a different session.")
+
+        is_final = report.status in ("applied", "rejected")
+
+        try:
+            with self._transaction() as connection:
+                row = connection.execute(
+                    """
+                    SELECT status, data FROM maintenance_reports
+                    WHERE report_id = ? AND session_id = ?
+                    """,
+                    (report.report_id, session_id),
+                ).fetchone()
+
+                if row is None:
+                    raise MaintenanceReportNotFoundError(report.report_id)
+
+                current_status, data = row
+                if current_status != expected_status:
+                    raise ApprovalGateError(
+                        f"Maintenance report is {current_status}, not {expected_status}."
+                    )
+
+                stored = MaintenanceReportResponse.model_validate_json(data)
+                for field in _REPORT_IDENTITY_FIELDS:
+                    if getattr(stored, field) != getattr(report, field):
+                        raise ValueError(f"Maintenance report field {field!r} cannot change.")
+
+                if report.applied_code_version_id is not None:
+                    self._require_version_link(
+                        connection, session_id, report.applied_code_version_id, "playwright_code",
+                    )
+
+                connection.execute(
+                    """
+                    UPDATE maintenance_reports
+                    SET status = ?, data = ?, updated_at = ?, applied_code_version_id = ?,
+                        decided_at = ?, decision_note = ?
+                    WHERE report_id = ? AND session_id = ?
+                    """,
+                    (
+                        report.status,
+                        report.model_dump_json(),
+                        _now(),
+                        report.applied_code_version_id,
+                        _now() if is_final else None,
+                        decision_note,
+                        report.report_id,
+                        session_id,
+                    ),
+                )
+        except sqlite3.IntegrityError as error:
+            # Raised by trg_maintenance_reports_final for already-final reports.
+            raise ApprovalGateError("Maintenance report has already been decided.") from error
+
+        return report
