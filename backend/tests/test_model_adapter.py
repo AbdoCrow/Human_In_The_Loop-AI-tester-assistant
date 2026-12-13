@@ -165,7 +165,9 @@ class ModelAdapterStage1Tests(unittest.TestCase):
             })
 
         saved = []
-        with patch("backend.app.model_adapter._send", side_effect=fake_send):
+        with patch.dict(os.environ, {"MODEL_PROVIDER": "ollama"}, clear=True), patch(
+            "backend.app.model_adapter._send", side_effect=fake_send
+        ):
             with self.assertRaises(ModelOutputError):
                 asyncio.run(
                     call_model(

@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Site 10 — v2 Maintenance Drift & Bug Mode</title></head>
+<body>
+  <h1>Baseline Login (v2 Drifted)</h1>
+  <form id="login-form">
+    <label for="account-email">Email</label>
+    <input id="account-email" name="email" type="email" data-testid="account-email-field" placeholder="you@example.com" />
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" data-testid="login-password" />
+    <button id="signin-member" type="submit" data-testid="member-signin">Sign In (Member)</button>
+    <button id="signin-guest" type="button" data-testid="guest-signin">Sign In (Guest)</button>
+  </form>
+  <p id="status-msg" role="status"></p>
+  <script>
+    const buggy = new URLSearchParams(location.search).get('bug') === '1';
+    document.getElementById('login-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const email = document.getElementById('account-email').value.trim();
+      const pw = document.getElementById('password').value;
+      document.getElementById('status-msg').textContent = (!buggy && (!email || pw.length < 6)) ? 'Invalid email or password.' : `Welcome, ${email}`;
+    });
+  </script>
+</body></html>

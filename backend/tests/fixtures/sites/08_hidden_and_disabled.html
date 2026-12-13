@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Site 08 — Hidden, Disabled & Dynamic Reveal</title></head>
+<body>
+  <h1>Access Gate</h1>
+  <form>
+    <input type="hidden" name="csrf_token" value="secret-csrf-123" />
+    <label for="code">Invite Code</label>
+    <input id="code" type="text" data-testid="invite-code" />
+    <button id="btn-disabled" type="submit" disabled>Locked Submit</button>
+    <button id="btn-reveal" type="button" onclick="document.getElementById('secret-panel').style.display='block'">Show Advanced</button>
+    <div id="secret-panel" style="display:none">
+      <label for="adv-token">Advanced Token</label>
+      <input id="adv-token" type="text" />
+    </div>
+  </form>
+</body></html>
