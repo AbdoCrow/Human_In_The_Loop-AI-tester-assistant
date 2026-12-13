@@ -1,11 +1,13 @@
+from dataclasses import asdict
 from pathlib import Path
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
 
-from backend.app.model_adapter import call_model
+from backend.app.agents.tools import ScopedToolDispatcher, ToolContext
+from backend.app.model_adapter import call_model, fence_untrusted_observations
 from backend.app.persistence import SessionRepository
-from backend.app.schemas.workflow import CaseDrafts, DesignReply, WorkflowRequest
+from backend.app.schemas.workflow import CaseDrafts, Clarification, DesignReply, WorkflowRequest
 
 
 PROMPTS = Path(__file__).with_name("prompts")
@@ -26,10 +28,17 @@ class GraphState(TypedDict):
 def verify_cases(cases, allowed_ids: set[str]) -> None:
     seen = set()
     for case in cases:
-        if not set(case.element_ids).issubset(allowed_ids):
+        case_ids = set(case.element_ids)
+        if not case_ids.issubset(allowed_ids):
             raise ValueError("A test case references elements outside the verified selection.")
-        if len(case.element_ids) != len(set(case.element_ids)):
+        if len(case.element_ids) != len(case_ids):
             raise ValueError("Element IDs must not be repeated within a case.")
+        for step in case.steps:
+            if step.element_id is not None:
+                if step.element_id not in allowed_ids:
+                    raise ValueError("A test step references an element outside the verified selection.")
+                if step.element_id not in case_ids:
+                    raise ValueError("A test step references an element not listed in its case element_ids.")
         steps = tuple(
             (" ".join(step.action.lower().split()), " ".join(step.expected_result.lower().split()))
             for step in case.steps
@@ -41,6 +50,25 @@ def verify_cases(cases, allowed_ids: set[str]) -> None:
         if signature in seen:
             raise ValueError("Duplicate test cases were found.")
         seen.add(signature)
+
+
+def verify_clarification(clarification: Clarification, allowed_ids: set[str]) -> None:
+    if not set(clarification.relevant_element_ids).issubset(allowed_ids):
+        raise ValueError("Clarification references elements outside the verified selection.")
+
+
+def build_planner_prompt_payload(context: dict, answers: list[dict]) -> dict[str, object]:
+    """Separate trusted testing scope/answers from fenced untrusted webpage observations."""
+    fenced = fence_untrusted_observations(
+        url=context["url"],
+        elements=context["elements"],
+    )
+    return {
+        "inspection_id": context["inspection_id"],
+        "testing_goal": context["testing_goal"],
+        "clarifications": answers,
+        **fenced,
+    }
 
 
 def usage_saver(state: GraphState):
@@ -66,30 +94,64 @@ async def design_cases(state: GraphState) -> dict:
     if len(answers) > 8:
         raise WorkflowConflict("Add the agreed details to the testing goal and regenerate.")
 
+    selected_ids = tuple(
+        str(item["element_id"]) for item in context["elements"] if item.get("element_id")
+    )
+    dispatcher = ScopedToolDispatcher(
+        context=ToolContext(
+            session_id=state["session_id"],
+            inspection_id=str(context.get("inspection_id", "")),
+            url=str(context.get("url", "")),
+            captured_at=str(context.get("captured_at", "")),
+            frozen_elements=tuple(context["elements"]),
+            selected_element_ids=selected_ids,
+        ),
+        agent_role="planner",
+    )
+    selected_bundle = dispatcher.call("get_selected_elements")
+    dispatcher.call("get_inspection_summary")
+    grounded_context = {**context, "elements": selected_bundle["elements"]}
+    allowed_ids = {item["element_id"] for item in grounded_context["elements"]}
+
     def validate(reply):
         if isinstance(reply.root, CaseDrafts):
-            verify_cases(reply.root.test_cases, {item["element_id"] for item in context["elements"]})
+            verify_cases(reply.root.test_cases, allowed_ids)
+        else:
+            verify_clarification(reply.root, allowed_ids)
 
     reply, usage = await call_model(
         (PROMPTS / "test_cases.txt").read_text(encoding="utf-8"),
-        {**{key: value for key, value in context.items() if key != "scope_key"},
-         "clarifications": answers}, DesignReply, validate,
+        build_planner_prompt_payload(grounded_context, answers),
+        DesignReply,
+        validate,
         usage_saver(state),
+        agent_role="planner",
+        purpose="planner_design",
     )
     question, cases = None, []
+    evidence_summary = None
+    clarification_meta = None
     if isinstance(reply.root, CaseDrafts):
         cases = [{**case.model_dump(), "test_id": f"TC-{index:03}"}
                  for index, case in enumerate(reply.root.test_cases, 1)]
+        evidence_summary = reply.root.evidence_summary.model_dump()
     else:
         question = reply.root.question
+        clarification_meta = {
+            "missing_detail_type": reply.root.missing_detail_type,
+            "relevant_element_ids": reply.root.relevant_element_ids,
+        }
     return {"workflow": {
         "context": context,
         "stage": "clarification" if question else "case_review",
         "question": question,
+        "clarification_meta": clarification_meta,
+        "evidence_summary": evidence_summary,
         "answers": answers,
         "cases": cases,
         "approved_ids": [],
         "usage": usage.model_dump(),
+        "tool_audit_log": [asdict(entry) for entry in dispatcher.audit_log],
         "content": question or f"{len(cases)} test case(s) ready for review.",
     }}
 
@@ -142,9 +204,6 @@ for step in (design_cases, review_cases):
     builder.add_edge(step.__name__, END)
 builder.add_conditional_edges(START, next_node, {node: node for node, _ in ACTIONS.values()})
 assistant_graph = builder.compile()
-# TODO(Member 1): Extend LangGraph for Phase 2 two-agent orchestration:
-# 1. Upgrade `design_cases` (Planner) to separate `observed_facts`, `confirmed_business_rules`,
-#    and `explicit_assumptions`, plus step-level `element_id` references.
-# 2. Add `generate_code` / `revise_code` (Coder) -> `validate_code` conditional loop
-#    (max 2 automatic self-correction retries on AST/locator errors before human review).
-# 3. Add server-bound read-only tool dispatch node capped at `max_tool_hops = 3`.
+
+# Phase 2 multi-agent Coder -> Validator LangGraph (re-exported for route/service callers).
+from backend.app.agents.code_graph import code_generation_graph, run_code_workflow  # noqa: E402, F401

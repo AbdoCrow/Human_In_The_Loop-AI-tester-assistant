@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Site 01 — Baseline Login & Status</title></head>
+<body>
+  <h1>Baseline Login</h1>
+  <form id="login-form">
+    <label for="email">Email</label>
+    <input id="email" name="email" type="email" data-testid="login-email" placeholder="you@example.com" />
+    <label for="password">Password</label>
+    <input id="password" name="password" type="password" data-testid="login-password" />
+    <button id="signin" type="submit" data-testid="login-submit">Sign In</button>
+  </form>
+  <p id="status-msg" role="status"></p>
+  <script>
+    document.getElementById('login-form').addEventListener('submit', e => {
+      e.preventDefault();
+      const email = document.getElementById('email').value.trim();
+      const pw = document.getElementById('password').value;
+      document.getElementById('status-msg').textContent = (!email || pw.length < 6) ? 'Invalid email or password.' : `Welcome, ${email}`;
+    });
+  </script>
+</body></html>

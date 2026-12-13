@@ -3,13 +3,23 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, Field, RootModel, StringConstraints
 
 
+MissingDetailType = Literal["expected_outcome", "business_rule", "test_data", "scope"]
+
+
 class DraftModel(BaseModel):
     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+
+
+class EvidenceSummary(DraftModel):
+    observed_facts: list[str] = Field(default_factory=list, max_length=12)
+    confirmed_business_rules: list[str] = Field(default_factory=list, max_length=12)
+    explicit_assumptions: list[str] = Field(default_factory=list, max_length=8)
 
 
 class TestStep(DraftModel):
     action: str = Field(min_length=1, max_length=500)
     expected_result: str = Field(min_length=1, max_length=500)
+    element_id: str | None = Field(default=None, max_length=64)
 
 
 class CaseDraft(DraftModel):
@@ -31,10 +41,13 @@ class TestCase(CaseDraft):
 class Clarification(DraftModel):
     status: Literal["missing_requirements"]
     question: str = Field(min_length=1, max_length=1500)
+    missing_detail_type: MissingDetailType | None = None
+    relevant_element_ids: list[str] = Field(default_factory=list, max_length=20)
 
 
 class CaseDrafts(DraftModel):
     status: Literal["ready_for_review"]
+    evidence_summary: EvidenceSummary = Field(default_factory=EvidenceSummary)
     test_cases: list[CaseDraft] = Field(min_length=1, max_length=8)
 
 

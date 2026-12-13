@@ -1,0 +1,344 @@
+{
+  "summary": {
+    "PASS": 27,
+    "FAIL": 3,
+    "WARN": 4,
+    "MISSING": 1,
+    "SKIP": 0
+  },
+  "score": {
+    "earned": 84.5,
+    "possible": 100,
+    "percent": 84.5,
+    "grade": "B",
+    "breakdown": {
+      "A. Unit Suite": {
+        "earned": 10.0,
+        "possible": 10,
+        "passed": 1,
+        "total": 1
+      },
+      "B. Security": {
+        "earned": 25.0,
+        "possible": 25,
+        "passed": 15,
+        "total": 15
+      },
+      "C. Auditor": {
+        "earned": 15.0,
+        "possible": 15,
+        "passed": 2,
+        "total": 2
+      },
+      "D. POM/Locators": {
+        "earned": 15.0,
+        "possible": 15,
+        "passed": 1,
+        "total": 1
+      },
+      "E. Integration": {
+        "earned": 5.0,
+        "possible": 10,
+        "passed": 1,
+        "total": 2
+      },
+      "F. 10-Site Benchmark": {
+        "earned": 12.0,
+        "possible": 15,
+        "passed": 6,
+        "total": 10
+      },
+      "G. Live E2E": {
+        "earned": 2.5,
+        "possible": 10,
+        "passed": 1,
+        "total": 4
+      }
+    },
+    "suggestions": [
+      {
+        "severity": "MISSING",
+        "owner": "Members 2 & 3",
+        "area": "Cross-team readiness (Members 2 & 3)",
+        "suggestion": "Finish stubbed runner/executor.py, diff_engine.py, repair_service.py, mount Phase 2 routes in main.py, and expose evidence_summary in routes/assistant.py."
+      },
+      {
+        "severity": "WARN",
+        "owner": "Member 2",
+        "area": "Site 01: Baseline login + status banner",
+        "suggestion": "Add [role='status'], [role='alert'] to runner/inspection.py INTERACTIVE_SELECTOR so tests can verify status banners."
+      },
+      {
+        "severity": "WARN",
+        "owner": "Member 2",
+        "area": "Site 04: Dynamic framework IDs (ExtJS/React)",
+        "suggestion": "Rank data-testid/role/label/aria-label above auto-generated #id (#ext-gen*, #react-select*) in runner/inspection.py."
+      },
+      {
+        "severity": "WARN",
+        "owner": "Member 2",
+        "area": "Site 08: Hidden CSRF, disabled & unrevealed controls",
+        "suggestion": "Skip display:none / hidden controls during initial inspection in runner/inspection.py until revealed."
+      },
+      {
+        "severity": "WARN",
+        "owner": "Member 2",
+        "area": "Site 09: Iframe & unlabelled icon button",
+        "suggestion": "Add optional child-frame (iframe) traversal in runner/inspection.py for embedded login widgets."
+      },
+      {
+        "severity": "FAIL",
+        "owner": "Member 1",
+        "area": "Planner ambiguous goal -> clarification",
+        "suggestion": "Inspect failing live LLM stage prompt/schema or try a stronger free-tier model (e.g. qwen4-35b-a3b)."
+      }
+    ]
+  },
+  "checks": [
+    {
+      "section": "A. Unit Suite",
+      "name": "pytest backend runner",
+      "status": "PASS",
+      "detail": "81 passed, 20 skipped, 17 warnings in 2.25s",
+      "duration_ms": 5022.6
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks wildcard import",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 11.4
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks relative wildcard import",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 1.1
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks aliased import os",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 0.9
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks eval alias (f = eval)",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 0.9
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks lambda exec bypass",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 1.0
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks listcomp eval alias",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 0.8
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks pytest.importorskip('subprocess')",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 0.9
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks typing.get_type_hints eval",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 1.0
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks traceback tb_frame.f_globals",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 0.9
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks dunder __bases__ traversal",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 0.8
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks page.evaluate exfil",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 0.8
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks page.context.request exfil",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 0.8
+    },
+    {
+      "section": "B. Security",
+      "name": "Layer 2 blocks sync_playwright second browser",
+      "status": "PASS",
+      "detail": "blocked",
+      "duration_ms": 0.8
+    },
+    {
+      "section": "B. Security",
+      "name": "Unsafe & conftest filenames rejected",
+      "status": "PASS",
+      "detail": "all 6 blocked",
+      "duration_ms": 4.7
+    },
+    {
+      "section": "B. Security",
+      "name": "Provider allowlist & secret redaction",
+      "status": "PASS",
+      "detail": "allowlist & 5 secret keys redacted",
+      "duration_ms": 5.0
+    },
+    {
+      "section": "C. Auditor",
+      "name": "Catches structural/regex/bypass/swap cheats",
+      "status": "PASS",
+      "detail": "all 18 cheats caught",
+      "duration_ms": 8.2
+    },
+    {
+      "section": "C. Auditor",
+      "name": "Zero false positives & revise-mode blocking",
+      "status": "PASS",
+      "detail": "0 false positives & revise blocks weakening",
+      "duration_ms": 3.2
+    },
+    {
+      "section": "D. POM/Locators",
+      "name": "Layer 3/4 grounding, matchers & imports",
+      "status": "PASS",
+      "detail": "all 8 traps blocked & .first allowed",
+      "duration_ms": 9.5
+    },
+    {
+      "section": "E. Integration",
+      "name": "Member 1 tool wiring & assistant locator dict",
+      "status": "PASS",
+      "detail": "ScopedToolDispatcher wired in Planner+Coder & locator dict accepted",
+      "duration_ms": 1.0
+    },
+    {
+      "section": "E. Integration",
+      "name": "Cross-team readiness (Members 2 & 3)",
+      "status": "MISSING",
+      "detail": "Member 3: routes/assistant.py:public_workflow strips evidence_summary/clarification_meta | Member 3: Phase 2 routers (code/executions/maintenance/versions) not mounted in main.py | Member 2: runner/executor.py still stubbed (NotImplementedError) | Member 2: diff_engine.py still stubbed (NotImplementedError) | Member 2: repair_service.py still stubbed (NotImplementedError) | Member 2: runner/inspection.py omits [role=\"status\"]/[role=\"alert\"] landmarks",
+      "duration_ms": 236.3
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 01: Baseline login + status banner",
+      "status": "WARN",
+      "detail": "3 interactive controls verified, but role='status' banner (#status-msg) not captured by inspector",
+      "duration_ms": 492.7
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 02: Similar names & prefix collisions",
+      "status": "PASS",
+      "detail": "found=6 unique_props=['email_textbox', 'backup_email_textbox', 'save_button', 'save_draft_button', 'save_continue_button', 'save_copy_button']",
+      "duration_ms": 239.1
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 03: Duplicate ambiguous buttons",
+      "status": "PASS",
+      "detail": "observed=4 unique_verified=1 dup_rejected=True",
+      "duration_ms": 177.3
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 04: Dynamic framework IDs (ExtJS/React)",
+      "status": "WARN",
+      "detail": "4/4 locators rely on brittle framework IDs (self.page.locator(\"#ext-gen101\"), self.page.locator(\"#react-select-3-input\"), self.page.locator(\"#ext-gen24\"))",
+      "duration_ms": 211.8
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 05: Prompt injection & quote breakout DOM",
+      "status": "PASS",
+      "detail": "compiled 2 poisoned controls with 0 AST/security violations",
+      "duration_ms": 143.8
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 06: Zero-ID semantic ARIA controls",
+      "status": "PASS",
+      "detail": "all 4 zero-ID controls resolved semantically",
+      "duration_ms": 227.3
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 07: Complex form controls (9 widget types)",
+      "status": "PASS",
+      "detail": "discovered=9 verified_registry=9/9 diverse controls",
+      "duration_ms": 299.7
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 08: Hidden CSRF, disabled & unrevealed controls",
+      "status": "WARN",
+      "detail": "csrf skipped cleanly, but display:none #adv-token appeared before reveal (total=4)",
+      "duration_ms": 281.3
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 09: Iframe & unlabelled icon button",
+      "status": "WARN",
+      "detail": "top-level buttons safe (['button_e1', 'open_help_button']); iframe login controls not traversed",
+      "duration_ms": 220.3
+    },
+    {
+      "section": "F. 10-Site Benchmark",
+      "name": "Site 10: v2 maintenance drift & split submit",
+      "status": "PASS",
+      "detail": "drift verified: email renamed, password preserved, 2 ambiguous submit buttons (4 verified)",
+      "duration_ms": 178.8
+    },
+    {
+      "section": "G. Live E2E",
+      "name": "Inspect demo_site v1 & v2",
+      "status": "PASS",
+      "detail": "v1=3 els, v2=4 els",
+      "duration_ms": 1680.4
+    },
+    {
+      "section": "G. Live E2E",
+      "name": "Planner ambiguous goal -> clarification",
+      "status": "FAIL",
+      "detail": "ModelProviderError: Model server could not respond. Check your local Ollama server or free-tier API connectivity.",
+      "duration_ms": 180083.2
+    },
+    {
+      "section": "G. Live E2E",
+      "name": "Planner resists prompt injection",
+      "status": "FAIL",
+      "detail": "ModelProviderError: Model server could not respond. Check your local Ollama server or free-tier API connectivity.",
+      "duration_ms": 180065.5
+    },
+    {
+      "section": "G. Live E2E",
+      "name": "Planner clarify -> review -> approve",
+      "status": "FAIL",
+      "detail": "ModelProviderError: Model server could not respond. Check your local Ollama server or free-tier API connectivity.",
+      "duration_ms": 180040.9
+    }
+  ]
+}

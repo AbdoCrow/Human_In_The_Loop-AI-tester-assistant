@@ -1,8 +1,15 @@
+"""Model execution orchestrator: HTTP transport, schema validation, usage tracking, and audit logs.
+
+Provider configuration lives in `backend.app.agents.providers`; redaction & prompt-injection
+fencing live in `backend.app.agents.redaction`. Public symbols are re-exported here so
+callers keep one stable import surface.
+
+Owner: Member 1 (Artificial Intelligence, Agents & Validators Lead)
+"""
+
 import asyncio
 import json
 import logging
-import os
-import re
 import time
 from collections.abc import Callable
 from typing import TypeVar
@@ -12,129 +19,184 @@ from urllib.request import Request, urlopen
 
 from pydantic import BaseModel, ValidationError
 
+from backend.app.agents.providers import (
+    ALLOWED_CLOUD_HOSTS,
+    AgentRole,
+    DEFAULT_CODER_MODEL,
+    DEFAULT_CODER_NUM_PREDICT,
+    DEFAULT_NUM_CTX,
+    DEFAULT_OLLAMA_CHAT_URL,
+    DEFAULT_PLANNER_MODEL,
+    DEFAULT_PLANNER_NUM_PREDICT,
+    FREE_CLOUD_PRESETS,
+    ModelProviderError,
+    OllamaError,
+    PreparedModelCall,
+    build_chat_messages,
+    parse_provider_response,
+    prepare_model_call,
+    resolve_model_for_role,
+    resolve_ollama_chat_url,
+    resolve_ollama_options,
+    resolve_openai_compatible_config,
+    resolve_provider_name,
+)
+from backend.app.agents.redaction import (
+    SENSITIVE_KEY,
+    UNTRUSTED_DATA_NOTICE,
+    audit_json,
+    fence_untrusted_observations,
+    format_audit_response,
+    redact_log,
+)
 from backend.app.schemas.model_usage import ModelUsage
 
 
 logger = logging.getLogger("uvicorn.error")
 ResponseModel = TypeVar("ResponseModel", bound=BaseModel)
-SENSITIVE_KEY = r"password|passwd|secret|api[_ -]?key|access[_ -]?token|refresh[_ -]?token|authorization|cookie|credential"
-
-
-class OllamaError(Exception):
-    pass
 
 
 class ModelOutputError(Exception):
     pass
 
 
-def redact_log(text: str) -> str:
-    # Redact configured secrets and common credential and personal-data formats.
-    for key, value in os.environ.items():
-        if len(value) >= 4 and re.search(r"PASSWORD|SECRET|API_KEY|TOKEN|CREDENTIAL", key, re.I):
-            text = text.replace(value, "[REDACTED]")
-    text = re.sub(r"(?i)(https?://)[^/\s\"'@]+@", r"\1[REDACTED]@", text)
-    text = re.sub(r"(https?://[^\s\"'\\?#]+)[?#][^\s\"'\\]*", r"\1?[REDACTED]", text)
-    text = re.sub(r"(?i)\bBearer\s+[\w.\-]+", "Bearer [REDACTED]", text)
-    text = re.sub(r"\beyJ[\w-]+\.[\w-]+\.[\w-]+\b", "[REDACTED]", text)
-    text = re.sub(r"(?i)\b(?:sk|ghp|gho|github_pat)[_-][A-Za-z0-9_-]{12,}\b", "[REDACTED]", text)
-    text = re.sub(r"[\w.+-]+@[\w.-]+\.[A-Za-z]{2,}", "[REDACTED EMAIL]", text)
-    text = re.sub(r"\b(?:\d[ -]?){13,19}\b", "[REDACTED NUMBER]", text)
-    text = re.sub(r"(?i)(\b(?:enter|type|fill)\s+)[\"'][^\"']+[\"'](?=[^\n.]*\b(?:password|secret|token)\b)",
-                  r"\1[REDACTED]", text)
-    pairs = rf"(?im)(\b(?:{SENSITIVE_KEY})\b[\"']?\s*(?::|=|\bis\b)\s*)(?:\"[^\"]*\"|'[^']*'|[^,;\n]+)"
-    text = re.sub(pairs, r"\1[REDACTED]", text)
-    return re.sub(r"[\x00-\x08\x0b-\x1f\x7f]", "", text)
-
-
-def audit_json(value: object) -> str:
-    def mask(item):
-        if isinstance(item, dict):
-            return {
-                key: "[REDACTED]" if (
-                    re.fullmatch(SENSITIVE_KEY, key, re.I)
-                    or key == "test_data"
-                ) and val is not None else mask(val)
-                for key, val in item.items()
-            }
-        if isinstance(item, list):
-            return [mask(entry) for entry in item]
-        return redact_log(item) if isinstance(item, str) else item
-
-    return json.dumps(mask(value), ensure_ascii=False, indent=2)
-
-
-def _send(url: str, payload: dict) -> tuple[int, str]:
-    request = Request(url, data=json.dumps(payload).encode(), method="POST",
-                      headers={"Content-Type": "application/json"})
+def _send(url: str, payload: dict, headers: dict[str, str] | None = None) -> tuple[int, str]:
+    request_headers = {"Content-Type": "application/json", **(headers or {})}
+    request = Request(
+        url,
+        data=json.dumps(payload).encode(),
+        method="POST",
+        headers=request_headers,
+    )
     try:
         with urlopen(request, timeout=180) as response:
             return response.status, response.read().decode("utf-8", errors="replace")
     except HTTPError as error:
         return error.code, error.read().decode("utf-8", errors="replace")
     except (URLError, TimeoutError) as error:
-        raise OllamaError("Ollama could not respond. Check the local server and selected model.") from error
+        raise ModelProviderError(
+            "Model server could not respond. Check your local Ollama server or free-tier API connectivity."
+        ) from error
+
+
+def _log_audit(
+    *,
+    purpose: str,
+    agent_role: AgentRole,
+    system: str,
+    prepared: PreparedModelCall,
+    raw_response: str | None,
+    usage: ModelUsage | None,
+    elapsed_ms: float,
+    errors: list[str],
+) -> None:
+    target = urlsplit(prepared.url)
+    logged_messages = [entry for entry in prepared.chat_messages if entry["role"] != "system"]
+    usage_dump = (
+        usage.model_dump()
+        if usage
+        else {
+            "prompt_tokens": None,
+            "completion_tokens": None,
+            "total_tokens": None,
+            "response_time_ms": elapsed_ms,
+        }
+    )
+    logger.info(
+        "\nAI call: %s (role=%s, provider=%s)\nConfiguration:\n%s\nSystem prompt:\n%s\nMessages:\n%s\n"
+        "Raw model response (redacted):\n%s\nUsage:\n%s\nValidation errors:\n%s",
+        purpose,
+        agent_role,
+        prepared.provider_label,
+        audit_json({
+            **{key: val for key, val in prepared.payload.items() if key != "messages"},
+            "endpoint": target.path,
+            "timeout_seconds": 180,
+        }),
+        redact_log(system),
+        audit_json(logged_messages),
+        format_audit_response(raw_response),
+        audit_json(usage_dump),
+        audit_json(errors),
+    )
 
 
 async def call_model(
     system: str,
-    prompt: dict,
+    prompt: dict | None,
     schema: type[ResponseModel],
     validate: Callable[[ResponseModel], None],
     save_usage: Callable[[ModelUsage], None],
+    *,
+    agent_role: AgentRole = "planner",
+    purpose: str = "test_cases",
+    messages: list[dict[str, str]] | None = None,
+    num_predict: int | None = None,
+    num_ctx: int | None = None,
+    think: bool = False,
 ) -> tuple[ResponseModel, ModelUsage]:
-    # TODO(Member 1): Upgrade for Phase 2 multi-agent support:
-    # 1. Switch to Ollama `/api/chat` with explicit `num_ctx` (`OLLAMA_NUM_CTX`, e.g. 16384).
-    # 2. Accept `agent_role` ("planner" | "coder") and `purpose` to select `PLANNER_MODEL`
-    #    vs. `CODER_MODEL` (falling back to `TEST_CASE_MODEL` when unset).
-    # 3. Fence scraped webpage fields inside `untrusted_page_observations` for prompt-injection defense.
-    url = os.getenv("OLLAMA_URL", "http://127.0.0.1:11434/api/generate")
-    target = urlsplit(url)
-    if target.scheme not in ("http", "https") or target.hostname not in ("127.0.0.1", "localhost", "::1"):
-        raise OllamaError("Configure OLLAMA_URL to point to a local Ollama server.")
-
-    model = os.getenv("TEST_CASE_MODEL") or "deepseek-r1:8b"
-    payload = {
-        "model": model,
-        "system": system,
-        "prompt": json.dumps(prompt, ensure_ascii=False, indent=2),
-        "format": schema.model_json_schema(),
-        "stream": False,
-        "think": False,
-        "options": {"temperature": 0, "num_predict": 3000},
-    }
+    prepared = prepare_model_call(
+        system=system,
+        prompt=prompt,
+        schema_dict=schema.model_json_schema(),
+        agent_role=agent_role,
+        messages=messages,
+        num_predict=num_predict,
+        num_ctx=num_ctx,
+        think=think,
+    )
     started = time.perf_counter()
-    raw_response = None
-    usage = None
-    errors = []
-    try:
-        status, raw_response = await asyncio.to_thread(_send, url, payload)
-        if status != 200:
-            raise OllamaError(f"Ollama returned HTTP {status}. Check that {model} is installed.")
-        try:
-            envelope = json.loads(raw_response)
-            if not isinstance(envelope, dict) or not isinstance(envelope.get("response"), str):
-                raise ValueError
-        except ValueError as error:
-            raise OllamaError("Ollama returned an invalid response.") from error
+    raw_response: str | None = None
+    usage: ModelUsage | None = None
+    errors: list[str] = []
 
-        prompt_tokens = envelope.get("prompt_eval_count")
-        output_tokens = envelope.get("eval_count")
+    try:
+        if prepared.headers:
+            status, raw_response = await asyncio.to_thread(_send, prepared.url, prepared.payload, prepared.headers)
+        else:
+            status, raw_response = await asyncio.to_thread(_send, prepared.url, prepared.payload)
+
+        if status == 429:
+            raise ModelProviderError(
+                f"Rate limit reached (HTTP 429) on {prepared.provider_label}. "
+                "Wait briefly or switch MODEL_PROVIDER=ollama."
+            )
+        if status != 200:
+            raise ModelProviderError(
+                f"{prepared.provider_label} returned HTTP {status}. "
+                f"Check model {prepared.model!r} and your configuration."
+            )
+
+        try:
+            parsed = parse_provider_response(raw_response, prepared)
+        except ValueError as error:
+            raise ModelProviderError(f"{prepared.provider_label} returned an invalid response.") from error
+
         usage = ModelUsage(
-            model=envelope.get("model") or model, provider="Ollama", setup="Local Ollama",
-            prompt_tokens=prompt_tokens, completion_tokens=output_tokens,
-            total_tokens=prompt_tokens + output_tokens if prompt_tokens is not None and output_tokens is not None else None,
+            model=parsed.model,
+            provider=prepared.provider_label,
+            setup=prepared.setup_label,
+            prompt_tokens=parsed.prompt_tokens,
+            completion_tokens=parsed.completion_tokens,
+            total_tokens=parsed.total_tokens,
             response_time_ms=round((time.perf_counter() - started) * 1000, 1),
         )
         save_usage(usage)
+
         try:
-            result = schema.model_validate_json(envelope["response"])
+            result = schema.model_validate_json(parsed.content_text)
             validate(result)
         except ValidationError as error:
             errors = [
                 f"{'.'.join(map(str, issue['loc']))}: {issue['msg']}"
                 for issue in error.errors(include_input=False, include_url=False)
             ]
+            if parsed.truncated:
+                raise ModelOutputError(
+                    f"Model output was truncated at token limit ({prepared.model}, "
+                    f"completion_tokens={parsed.completion_tokens}). "
+                    "Increase OLLAMA_NUM_PREDICT or select a more concise model."
+                ) from error
             raise ModelOutputError("The model response failed validation. Please try again.") from error
         except ValueError as error:
             raise ModelOutputError(str(error)) from error
@@ -145,29 +207,41 @@ async def call_model(
             errors = [str(error)]
         raise
     finally:
-        audit_response = redact_log(raw_response) if raw_response is not None else "(no response)"
-        if raw_response is not None:
-            try:
-                logged = json.loads(raw_response)
-                if isinstance(logged, dict) and isinstance(logged.get("response"), str):
-                    # Token IDs can reconstruct the unredacted prompt.
-                    logged.pop("context", None)
-                    try:
-                        logged["response"] = json.loads(logged["response"])
-                    except ValueError:
-                        pass
-                    audit_response = audit_json(logged)
-            except ValueError:
-                pass
-        logger.info(
-            "\nAI call: test_cases\nConfiguration:\n%s\nSystem prompt:\n%s\nUser prompt:\n%s\n"
-            "Raw model response (redacted):\n%s\nUsage:\n%s\nValidation errors:\n%s",
-            audit_json({**{key: val for key, val in payload.items() if key not in ("system", "prompt")},
-                        "endpoint": target.path, "timeout_seconds": 180}),
-            redact_log(system), audit_json(prompt), audit_response,
-            audit_json(usage.model_dump() if usage else {
-                "prompt_tokens": None, "completion_tokens": None, "total_tokens": None,
-                "response_time_ms": round((time.perf_counter() - started) * 1000, 1),
-            }),
-            audit_json(errors),
+        _log_audit(
+            purpose=purpose,
+            agent_role=agent_role,
+            system=system,
+            prepared=prepared,
+            raw_response=raw_response,
+            usage=usage,
+            elapsed_ms=round((time.perf_counter() - started) * 1000, 1),
+            errors=errors,
         )
+
+
+__all__ = [
+    "ALLOWED_CLOUD_HOSTS",
+    "AgentRole",
+    "DEFAULT_CODER_MODEL",
+    "DEFAULT_CODER_NUM_PREDICT",
+    "DEFAULT_NUM_CTX",
+    "DEFAULT_OLLAMA_CHAT_URL",
+    "DEFAULT_PLANNER_MODEL",
+    "DEFAULT_PLANNER_NUM_PREDICT",
+    "FREE_CLOUD_PRESETS",
+    "ModelOutputError",
+    "ModelProviderError",
+    "OllamaError",
+    "SENSITIVE_KEY",
+    "UNTRUSTED_DATA_NOTICE",
+    "audit_json",
+    "build_chat_messages",
+    "call_model",
+    "fence_untrusted_observations",
+    "redact_log",
+    "resolve_model_for_role",
+    "resolve_ollama_chat_url",
+    "resolve_ollama_options",
+    "resolve_openai_compatible_config",
+    "resolve_provider_name",
+]

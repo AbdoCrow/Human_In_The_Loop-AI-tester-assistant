@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><title>Site 07 — Rich Form Controls</title></head>
+<body>
+  <h1>Settings Panel</h1>
+  <div role="tablist">
+    <button id="tab-general" role="tab" aria-selected="true">General</button>
+    <button id="tab-security" role="tab" aria-selected="false">Security</button>
+  </div>
+  <form>
+    <label for="role-select">Role</label>
+    <select id="role-select" name="role"><option value="qa">QA</option><option value="dev">Dev</option></select>
+    <label><input id="chk-alerts" type="checkbox" /> Enable Alerts</label>
+    <label><input id="rad-fast" type="radio" name="speed" value="fast" /> Fast</label>
+    <label><input id="rad-safe" type="radio" name="speed" value="safe" /> Safe</label>
+    <label for="notes">Notes</label>
+    <textarea id="notes" placeholder="Add notes"></textarea>
+    <button id="sw-dark" type="button" role="switch" aria-checked="false">Dark Mode</button>
+    <div id="rich-note" contenteditable="true" aria-label="Rich Note">Editable</div>
+  </form>
+</body></html>

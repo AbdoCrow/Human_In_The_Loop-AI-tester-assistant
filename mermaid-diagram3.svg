@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1915.6239999999998 219.13333333333335" width="1915.6239999999998" height="219.13333333333335" style="--bg:#18181B;--fg:#F4F4F5;--line:#71717A;--muted:#A1A1AA;--surface:#27272A;--border:#3F3F46;background:var(--bg)">
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;display=swap');
+  text { font-family: 'Inter', system-ui, sans-serif; }
+  svg {
+    /* Derived from --bg and --fg (overridable via --line, --accent, etc.) */
+    --_text:          var(--fg);
+    --_text-sec:      var(--muted, color-mix(in srgb, var(--fg) 60%, var(--bg)));
+    --_text-muted:    var(--muted, color-mix(in srgb, var(--fg) 40%, var(--bg)));
+    --_text-faint:    color-mix(in srgb, var(--fg) 25%, var(--bg));
+    --_line:          var(--line, color-mix(in srgb, var(--fg) 50%, var(--bg)));
+    --_arrow:         var(--accent, color-mix(in srgb, var(--fg) 85%, var(--bg)));
+    --_node-fill:     var(--surface, color-mix(in srgb, var(--fg) 3%, var(--bg)));
+    --_node-stroke:   var(--border, color-mix(in srgb, var(--fg) 20%, var(--bg)));
+    --_group-fill:    var(--bg);
+    --_group-hdr:     color-mix(in srgb, var(--fg) 5%, var(--bg));
+    --_inner-stroke:  color-mix(in srgb, var(--fg) 12%, var(--bg));
+    --_key-badge:     color-mix(in srgb, var(--fg) 10%, var(--bg));
+  }
+</style>
+<defs>
+  <marker id="arrowhead" markerWidth="8" markerHeight="5" refX="7" refY="2.5" orient="auto">
+    <polygon points="0 0, 8 2.5, 0 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+  <marker id="arrowhead-start" markerWidth="8" markerHeight="5" refX="1" refY="2.5" orient="auto-start-reverse">
+    <polygon points="8 0, 0 2.5, 8 5" fill="var(--_arrow)" stroke="var(--_arrow)" stroke-width="0.75" stroke-linejoin="round" />
+  </marker>
+</defs>
+<polyline class="edge" data-from="Snapshot" data-to="Reg" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="300.0919999999999,58.45 339.7969999999999,58.45" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Plan" data-to="Coder" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="571.4429999999999,131.8 611.1479999999999,131.8" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Reg" data-to="Coder" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="578.8529999999998,58.45 599.1479999999999,58.45 599.1479999999999,118.35 611.1479999999999,118.35" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Adapter" data-to="Plan" data-style="dotted" data-arrow-start="false" data-arrow-end="true" points="283.50199999999995,143.26666666666668 319.50199999999995,143.26666666666668 319.50199999999995,131.8 339.7969999999999,131.8" fill="none" stroke="var(--_line)" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Adapter" data-to="Coder" data-style="dotted" data-arrow-start="false" data-arrow-end="true" points="283.50199999999995,161.2 319.50199999999995,161.2 319.50199999999995,168.70000000000002 599.1479999999999,168.70000000000002 599.1479999999999,145.25 611.1479999999999,145.25" fill="none" stroke="var(--_line)" stroke-width="1" stroke-dasharray="4 4" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Coder" data-to="Val" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="813.1539999999999,122.83333333333334 849.1539999999999,122.83333333333334 849.1539999999999,82.60833333333335 861.1539999999999,82.60833333333335" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Val" data-to="Auditor" data-style="solid" data-arrow-start="false" data-arrow-end="true" points="1130.591,82.60833333333335 1166.591,82.60833333333335 1166.591,122.83333333333334 1178.591,122.83333333333334" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Auditor" data-to="Coder" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Errors &amp; retries &lt; 2" points="1178.591,140.76666666666665 1166.591,140.76666666666665 1166.591,148.50833333333335 1018.6529999999998,148.50833333333335 1018.6529999999998,140.76666666666665 813.1539999999999,140.76666666666665" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<polyline class="edge" data-from="Auditor" data-to="Gate" data-style="solid" data-arrow-start="false" data-arrow-end="true" data-label="Pass or Max Retries" points="1413.2009999999996,131.8 1615.0789999999997,131.8" fill="none" stroke="var(--_line)" stroke-width="1" marker-end="url(#arrowhead)" />
+<g class="edge-label" data-from="Auditor" data-to="Coder" data-label="Errors &amp; retries &lt; 2">
+  <rect x="1026.6529999999998" y="132.50833333333335" width="107.93800000000003" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1080.6219999999998" y="147.65833333333336" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Errors &amp; retries &lt; 2</text>
+</g>
+<g class="edge-label" data-from="Auditor" data-to="Gate" data-label="Pass or Max Retries">
+  <rect x="1457.2009999999996" y="115.80000000000001" width="113.87800000000004" height="30.3" rx="2" ry="2" fill="var(--bg)" stroke="var(--_inner-stroke)" stroke-width="1" />
+  <text x="1514.1399999999996" y="130.95000000000002" text-anchor="middle" font-size="11" font-weight="400" fill="var(--_text-sec)" dy="3.8499999999999996">Pass or Max Retries</text>
+</g>
+<g class="node" data-id="Snapshot" data-label="Frozen Inspection Elements" data-shape="rectangle">
+  <rect x="95.12199999999999" y="40" width="204.96999999999994" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="197.60699999999997" y="58.45" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Frozen Inspection Elements</text>
+</g>
+<g class="node" data-id="Reg" data-label="Stage 2: Verified Locator Registry" data-shape="rectangle">
+  <rect x="339.7969999999999" y="40" width="239.05599999999998" height="36.900000000000006" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="459.32499999999993" y="58.45" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)" dy="4.55">Stage 2: Verified Locator Registry</text>
+</g>
+<g class="node" data-id="Plan" data-label="Stage 5: Upgraded Planner
+(Facts vs Rules vs Assumptions)" data-shape="rectangle">
+  <rect x="339.7969999999999" y="104.9" width="231.64599999999996" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="455.6199999999999" y="131.8" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="455.6199999999999" dy="-3.9000000000000012">Stage 5: Upgraded Planner</tspan><tspan x="455.6199999999999" dy="16.900000000000002">(Facts vs Rules vs Assumptions)</tspan></text>
+</g>
+<g class="node" data-id="Coder" data-label="Stage 6: Coder Agent
+(Generate / Revise / Repair)" data-shape="rectangle">
+  <rect x="611.1479999999999" y="104.9" width="202.00599999999997" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="712.1509999999998" y="131.8" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="712.1509999999998" dy="-3.9000000000000012">Stage 6: Coder Agent</tspan><tspan x="712.1509999999998" dy="16.900000000000002">(Generate / Revise / Repair)</tspan></text>
+</g>
+<g class="node" data-id="Adapter" data-label="Stage 1: /api/chat Adapter
+(Role Models + num_ctx + Fencing)" data-shape="rectangle">
+  <rect x="40" y="125.33333333333334" width="243.50199999999995" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="161.75099999999998" y="152.23333333333335" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="161.75099999999998" dy="-3.9000000000000012">Stage 1: /api/chat Adapter</tspan><tspan x="161.75099999999998" dy="16.900000000000002">(Role Models + num_ctx + Fencing)</tspan></text>
+</g>
+<g class="node" data-id="Val" data-label="Stage 3: 4-Layer Validator
+(Syntax, AST Security, POM, Locators)" data-shape="rectangle">
+  <rect x="861.1539999999999" y="55.708333333333336" width="269.4369999999999" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="995.8724999999998" y="82.60833333333333" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="995.8724999999998" dy="-3.9000000000000012">Stage 3: 4-Layer Validator</tspan><tspan x="995.8724999999998" dy="16.900000000000002">(Syntax, AST Security, POM, Locators)</tspan></text>
+</g>
+<g class="node" data-id="Auditor" data-label="Stage 4: Bonus Assertion Auditor
+(No Weakened Expects)" data-shape="rectangle">
+  <rect x="1178.591" y="104.9" width="234.60999999999993" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1295.896" y="131.8" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="1295.896" dy="-3.9000000000000012">Stage 4: Bonus Assertion Auditor</tspan><tspan x="1295.896" dy="16.900000000000002">(No Weakened Expects)</tspan></text>
+</g>
+<g class="node" data-id="Gate" data-label="Human Review Gate
+(Stage 7: LangGraph + Scoped Tools)" data-shape="rectangle">
+  <rect x="1615.0789999999997" y="104.9" width="260.54499999999996" height="53.800000000000004" rx="0" ry="0" fill="var(--_node-fill)" stroke="var(--_node-stroke)" stroke-width="0.75" />
+  <text x="1745.3514999999998" y="131.8" text-anchor="middle" font-size="13" font-weight="500" fill="var(--_text)"><tspan x="1745.3514999999998" dy="-3.9000000000000012">Human Review Gate</tspan><tspan x="1745.3514999999998" dy="16.900000000000002">(Stage 7: LangGraph + Scoped Tools)</tspan></text>
+</g>
+</svg>
