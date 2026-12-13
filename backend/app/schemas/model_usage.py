@@ -1,7 +1,9 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
+AgentRole = Literal["planner", "coder"]
 
 class ModelUsage(BaseModel):
     """What one model call cost, as reported by the model integration."""
@@ -27,6 +29,8 @@ class ModelCallRecord(ModelUsage):
     inspection_id: str | None = None
     element_ids: list[str] = Field(default_factory=list)
     purpose: str | None = None
+    agent_role: AgentRole | None = None
+    artifact_version_id: str | None = None
     created_at: datetime
 
 
@@ -37,9 +41,22 @@ class ModelUsageSummary(BaseModel):
     total_tokens: int | None
     tokens_estimated: bool
     average_response_time_ms: float | None
+    
+class ExecutionTelemetrySummary(BaseModel):
+    """Browser/test execution timing only. Never blended with model response time."""
+
+    run_count: int = 0
+    passed_run_count: int = 0
+    failed_run_count: int = 0
+    total_case_count: int = 0
+    total_execution_duration_ms: float = 0.0
+    average_execution_duration_ms: float | None = None
+    max_execution_duration_ms: float | None = None
 
 class UsageResponse(BaseModel):
     """Per-call usage plus the summary the tester sees for a session or page."""
 
     summary: ModelUsageSummary
     calls: list[ModelCallRecord]
+    summary_by_agent_role: dict[str, ModelUsageSummary] = Field(default_factory=dict)
+    execution: ExecutionTelemetrySummary = Field(default_factory=ExecutionTelemetrySummary)
