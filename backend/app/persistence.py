@@ -70,15 +70,175 @@ CREATE TABLE IF NOT EXISTS assistant_workflows (
     PRIMARY KEY (session_id, inspection_id)
 );
 
--- TODO(Member 3): Add Phase 2 SQLite tables below:
--- 1. `inspection_snapshots` (frozen immutable evidence copies for plans, code, and maintenance baselines)
--- 2. `artifact_versions` (immutable version history for `test_plan` and `playwright_code` with approval_status)
--- 3. `execution_runs` and `execution_case_results` (separate browser execution duration, status, tracebacks, screenshots)
--- 4. `maintenance_reports` (rescan comparison evidence, ambiguity clarifications, proposed repairs)
--- Also run a safe startup migration via `PRAGMA table_info(model_calls)` to add `agent_role TEXT`
--- and `artifact_version_id TEXT` without breaking existing SQLite files.
+
+-- Frozen copy of an inspection at the moment it became evidence for a plan or
+-- code version. Preview scrolling / re-inspection mutates `inspections`, never this.
+CREATE TABLE IF NOT EXISTS inspection_snapshots (
+    snapshot_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    source_inspection_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    data TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_snapshots_session
+    ON inspection_snapshots(session_id, created_at);
+
+CREATE TRIGGER IF NOT EXISTS trg_inspection_snapshots_immutable
+BEFORE UPDATE ON inspection_snapshots
+BEGIN
+    SELECT RAISE(ABORT, 'inspection snapshots are immutable');
+END;
+
+-- Immutable version history for test plans and generated code.
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    version_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    inspection_id TEXT NOT NULL,
+    snapshot_id TEXT REFERENCES inspection_snapshots(snapshot_id),
+    artifact_type TEXT NOT NULL
+        CHECK (artifact_type IN ('test_plan', 'playwright_code')),
+    version_number INTEGER NOT NULL CHECK (version_number >= 1),
+    parent_version_id TEXT REFERENCES artifact_versions(version_id),
+    restored_from_version_id TEXT REFERENCES artifact_versions(version_id),
+    source_action TEXT NOT NULL CHECK (source_action IN (
+        'ai_generated', 'human_edit', 'feedback_revision',
+        'maintenance_repair', 'restored'
+    )),
+    approval_status TEXT NOT NULL DEFAULT 'pending_review'
+        CHECK (approval_status IN ('pending_review', 'approved', 'rejected')),
+    approved_at TEXT,
+    approval_note TEXT,
+    created_at TEXT NOT NULL,
+    content TEXT NOT NULL,
+    canonical_text TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    validation TEXT,
+    UNIQUE (session_id, artifact_type, version_number)
+);
+
+-- Only the one-time approval decision may change, and only while pending.
+CREATE TRIGGER IF NOT EXISTS trg_artifact_versions_immutable
+BEFORE UPDATE ON artifact_versions
+WHEN OLD.approval_status != 'pending_review'
+    OR NEW.version_id IS NOT OLD.version_id
+    OR NEW.session_id IS NOT OLD.session_id
+    OR NEW.inspection_id IS NOT OLD.inspection_id
+    OR NEW.snapshot_id IS NOT OLD.snapshot_id
+    OR NEW.artifact_type IS NOT OLD.artifact_type
+    OR NEW.version_number IS NOT OLD.version_number
+    OR NEW.parent_version_id IS NOT OLD.parent_version_id
+    OR NEW.restored_from_version_id IS NOT OLD.restored_from_version_id
+    OR NEW.source_action IS NOT OLD.source_action
+    OR NEW.created_at IS NOT OLD.created_at
+    OR NEW.content IS NOT OLD.content
+    OR NEW.canonical_text IS NOT OLD.canonical_text
+    OR NEW.content_sha256 IS NOT OLD.content_sha256
+    OR NEW.validation IS NOT OLD.validation
+BEGIN
+    SELECT RAISE(ABORT, 'artifact versions are immutable once decided');
+END;
+
+-- One isolated pytest run of an approved code version. Append-only.
+CREATE TABLE IF NOT EXISTS execution_runs (
+    run_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    code_version_id TEXT NOT NULL REFERENCES artifact_versions(version_id),
+    target_url TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('passed', 'failed', 'error', 'timeout')),
+    started_at TEXT NOT NULL,
+    finished_at TEXT,
+    -- Browser/test time only; model time lives in model_calls.response_time_ms.
+    execution_duration_ms REAL NOT NULL CHECK (execution_duration_ms >= 0),
+    passed_count INTEGER NOT NULL DEFAULT 0 CHECK (passed_count >= 0),
+    failed_count INTEGER NOT NULL DEFAULT 0 CHECK (failed_count >= 0),
+    total_count INTEGER NOT NULL DEFAULT 0 CHECK (total_count >= 0),
+    stdout TEXT NOT NULL DEFAULT '',
+    stderr TEXT NOT NULL DEFAULT '',
+    blocked_origins TEXT NOT NULL DEFAULT '[]'
+);
+
+CREATE INDEX IF NOT EXISTS idx_execution_runs_session
+    ON execution_runs(session_id, started_at);
+
+CREATE INDEX IF NOT EXISTS idx_execution_runs_version
+    ON execution_runs(code_version_id);
+
+CREATE TRIGGER IF NOT EXISTS trg_execution_runs_append_only
+BEFORE UPDATE ON execution_runs
+BEGIN
+    SELECT RAISE(ABORT, 'execution runs are append-only');
+END;
+
+CREATE TABLE IF NOT EXISTS execution_case_results (
+    result_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    run_id TEXT NOT NULL REFERENCES execution_runs(run_id) ON DELETE CASCADE,
+    position INTEGER NOT NULL,
+    test_id TEXT NOT NULL,
+    title TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('passed', 'failed', 'error', 'skipped')),
+    duration_ms REAL NOT NULL CHECK (duration_ms >= 0),
+    error_message TEXT,
+    traceback TEXT,
+    screenshot_base64 TEXT,
+    UNIQUE (run_id, position)
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_execution_case_results_append_only
+BEFORE UPDATE ON execution_case_results
+BEGIN
+    SELECT RAISE(ABORT, 'execution case results are append-only');
+END;
+
+-- Rescan comparison evidence, clarifications and the proposed repair.
+CREATE TABLE IF NOT EXISTS maintenance_reports (
+    report_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    baseline_snapshot_id TEXT NOT NULL REFERENCES inspection_snapshots(snapshot_id),
+    rescan_inspection_id TEXT NOT NULL,
+    code_version_id TEXT NOT NULL REFERENCES artifact_versions(version_id),
+    status TEXT NOT NULL CHECK (status IN (
+        'clean', 'clarification_required', 'proposal_ready', 'applied', 'rejected'
+    )),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    data TEXT NOT NULL,
+    applied_code_version_id TEXT REFERENCES artifact_versions(version_id),
+    decided_at TEXT,
+    decision_note TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_maintenance_reports_session
+    ON maintenance_reports(session_id, created_at);
+
+-- Open reports can progress; final ones (clean/applied/rejected) are frozen,
+-- and a report's identity and evidence links can never change.
+CREATE TRIGGER IF NOT EXISTS trg_maintenance_reports_final
+BEFORE UPDATE ON maintenance_reports
+WHEN OLD.status IN ('clean', 'applied', 'rejected')
+    OR NEW.report_id IS NOT OLD.report_id
+    OR NEW.session_id IS NOT OLD.session_id
+    OR NEW.baseline_snapshot_id IS NOT OLD.baseline_snapshot_id
+    OR NEW.rescan_inspection_id IS NOT OLD.rescan_inspection_id
+    OR NEW.code_version_id IS NOT OLD.code_version_id
+    OR NEW.created_at IS NOT OLD.created_at
+BEGIN
+    SELECT RAISE(ABORT, 'maintenance report is final or its identity cannot change');
+END;
 """
 
+
+# Bumped whenever the schema changes; stored in `PRAGMA user_version`.
+SCHEMA_VERSION = 2
+
+# Columns added to Phase 1 `model_calls` tables. Applied by `_migrate()` on every
+# startup so fresh and existing database files converge on the same shape.
+MODEL_CALLS_PHASE2_COLUMNS: tuple[tuple[str, str], ...] = (
+    ("agent_role", "TEXT"),
+    ("artifact_version_id", "TEXT"),
+)
 
 class SessionNotFoundError(LookupError):
     pass
@@ -114,6 +274,30 @@ class SessionRepository:
         self._connection = sqlite3.connect(database_path, check_same_thread=False)
         self._connection.execute("PRAGMA foreign_keys = ON")
         self._connection.executescript(SCHEMA)
+        self._migrate()
+    
+    def _migrate(self) -> None:
+        """Bring Phase 1 database files up to the current schema without data loss."""
+        with self._transaction() as connection:
+            existing = {
+                row[1] for row in connection.execute("PRAGMA table_info(model_calls)")
+            }
+            for column, column_type in MODEL_CALLS_PHASE2_COLUMNS:
+                if column not in existing:
+                    # Names come from the constant above, never from user input.
+                    connection.execute(
+                        f"ALTER TABLE model_calls ADD COLUMN {column} {column_type}"
+                    )
+
+            # Created here, not in SCHEMA: on an old file the column does not
+            # exist yet when SCHEMA runs.
+            connection.execute(
+                """
+                CREATE INDEX IF NOT EXISTS idx_model_calls_role
+                    ON model_calls(session_id, agent_role)
+                """
+            )
+            connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     def close(self) -> None:
         with self._lock:
