@@ -143,6 +143,7 @@ class CodeGraphStage7Tests(unittest.TestCase):
                     target_url="http://127.0.0.1:8080/v1/",
                     frozen_elements=FROZEN_ELEMENTS,
                     expected_test_ids=["TC-001"],
+                    max_retries=100,
                 )
             )
 

@@ -257,6 +257,18 @@ def _read_positive_int_env(name: str, default: int, *, minimum: int = 1) -> int:
     return value
 
 
+def _resolve_num_predict(agent_role: AgentRole, *, num_predict: int | None = None) -> int:
+    default_predict = DEFAULT_CODER_NUM_PREDICT if agent_role == "coder" else DEFAULT_PLANNER_NUM_PREDICT
+    resolved_predict = (
+        num_predict
+        if num_predict is not None
+        else _read_positive_int_env("OLLAMA_NUM_PREDICT", default_predict, minimum=256)
+    )
+    if resolved_predict < 256:
+        raise OllamaError("num_predict must be at least 256.")
+    return resolved_predict
+
+
 def resolve_ollama_options(
     agent_role: AgentRole,
     *,
@@ -272,19 +284,10 @@ def resolve_ollama_options(
     if resolved_ctx < MIN_NUM_CTX:
         raise OllamaError(f"num_ctx must be at least {MIN_NUM_CTX}.")
 
-    default_predict = DEFAULT_CODER_NUM_PREDICT if agent_role == "coder" else DEFAULT_PLANNER_NUM_PREDICT
-    resolved_predict = (
-        num_predict
-        if num_predict is not None
-        else _read_positive_int_env("OLLAMA_NUM_PREDICT", default_predict, minimum=256)
-    )
-    if resolved_predict < 256:
-        raise OllamaError("num_predict must be at least 256.")
-
     return {
         "temperature": 0,
         "num_ctx": resolved_ctx,
-        "num_predict": resolved_predict,
+        "num_predict": _resolve_num_predict(agent_role, num_predict=num_predict),
     }
 
 
@@ -325,9 +328,9 @@ def prepare_model_call(
 ) -> PreparedModelCall:
     """Resolve provider settings and construct the exact HTTP payload and headers."""
     provider_name = resolve_provider_name()
-    options = resolve_ollama_options(agent_role, num_ctx=num_ctx, num_predict=num_predict)
 
     if provider_name == "ollama":
+        options = resolve_ollama_options(agent_role, num_ctx=num_ctx, num_predict=num_predict)
         url = resolve_ollama_chat_url()
         model = resolve_model_for_role(agent_role, provider_name="ollama")
         chat_messages = build_chat_messages(system, prompt=prompt, messages=messages)
@@ -354,6 +357,7 @@ def prepare_model_call(
         agent_role,
         provider_name=provider_name,
     )
+    max_tokens = _resolve_num_predict(agent_role, num_predict=num_predict)
     system_with_schema = (
         f"{system}\n\nReturn ONLY a valid JSON object matching this exact JSON Schema:\n"
         f"{json.dumps(schema_dict, ensure_ascii=False)}"
@@ -363,7 +367,7 @@ def prepare_model_call(
         "model": model,
         "messages": chat_messages,
         "temperature": 0,
-        "max_tokens": options["num_predict"],
+        "max_tokens": max_tokens,
         "response_format": {"type": "json_object"},
     }
     headers: dict[str, str] = {"Authorization": f"Bearer {api_key}"} if api_key else {}

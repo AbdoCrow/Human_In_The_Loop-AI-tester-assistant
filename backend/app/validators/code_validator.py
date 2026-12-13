@@ -268,6 +268,39 @@ def _has_valid_pom_init(cls: ast.ClassDef) -> bool:
     return False
 
 
+_NON_UI_PRIMITIVE_CALLS = frozenset({"str", "int", "float", "bool", "bytes", "list", "dict", "tuple", "set"})
+
+
+def _is_valid_expect_subject(subject: ast.AST) -> bool:
+    """Return True when `expect(subject)` plausibly targets a Playwright Page or Locator."""
+    if isinstance(
+        subject,
+        (
+            ast.Constant,
+            ast.JoinedStr,
+            ast.FormattedValue,
+            ast.List,
+            ast.Tuple,
+            ast.Dict,
+            ast.Set,
+            ast.BinOp,
+            ast.UnaryOp,
+            ast.BoolOp,
+            ast.Compare,
+            ast.Lambda,
+            ast.ListComp,
+            ast.SetComp,
+            ast.DictComp,
+            ast.GeneratorExp,
+            ast.IfExp,
+        ),
+    ):
+        return False
+    if isinstance(subject, ast.Call) and isinstance(subject.func, ast.Name):
+        return subject.func.id not in _NON_UI_PRIMITIVE_CALLS
+    return isinstance(subject, (ast.Name, ast.Attribute, ast.Subscript, ast.Call))
+
+
 def _normalize_test_id_variants(test_id: str) -> tuple[str, str]:
     snake = re.sub(r"[^a-z0-9]+", "_", test_id.lower()).strip("_")
     compact = re.sub(r"[^a-z0-9]+", "", test_id.lower())
@@ -330,52 +363,87 @@ def validate_pom_structure(
             f"({', '.join(sorted(pom_class_names))})."
         )
 
-    # Inspect each test function for raw locators, tautologies, and valid web-first `expect(...)`.
+    # Block raw locator and legacy selector Page calls anywhere in `spec_tree` (including helpers).
+    all_spec_funcs = [
+        node for node in ast.walk(spec_tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+    ]
+    reported_raw_calls: set[int] = set()
+    for fn in all_spec_funcs:
+        page_aliases = collect_page_aliases(fn)
+        for node in ast.walk(fn):
+            if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Attribute):
+                continue
+            attr = node.func.attr
+            owner = node.func.value
+            if attr in PLAYWRIGHT_LOCATOR_METHODS and id(node) not in reported_raw_calls:
+                reported_raw_calls.add(id(node))
+                errors.append(
+                    f"Function `{fn.name}` (line {node.lineno}) calls raw "
+                    f"`{ast.unparse(node.func)}(...)` directly; move locators into the Page Object."
+                )
+            elif (
+                attr in LEGACY_PAGE_SELECTOR_METHODS
+                and is_page_receiver(owner, page_aliases)
+                and id(node) not in reported_raw_calls
+            ):
+                reported_raw_calls.add(id(node))
+                errors.append(
+                    f"Function `{fn.name}` (line {node.lineno}) calls raw "
+                    f"`{ast.unparse(node.func)}(...)` directly; use a Page Object method instead."
+                )
+    for node in ast.walk(spec_tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in PLAYWRIGHT_LOCATOR_METHODS
+            and id(node) not in reported_raw_calls
+        ):
+            reported_raw_calls.add(id(node))
+            errors.append(
+                f"Line {node.lineno}: Test specification calls raw "
+                f"`{ast.unparse(node.func)}(...)` directly; move locators into the Page Object."
+            )
+
+    # Inspect each test function for tautologies and valid web-first UI `expect(...)` assertions.
     for test_fn in spec_tests:
         has_valid_expect = False
-        page_aliases = collect_page_aliases(test_fn)
         for node in ast.walk(test_fn):
-            if isinstance(node, ast.Call):
-                if isinstance(node.func, ast.Attribute):
-                    attr = node.func.attr
-                    owner = node.func.value
-                    # Check `expect(...).[not_]to_*(...)` for real Python Playwright matchers.
-                    is_expect_chain = False
-                    base_matcher: str | None = None
-                    if (
-                        isinstance(owner, ast.Attribute)
-                        and owner.attr == "not_"
-                        and isinstance(owner.value, ast.Call)
-                        and isinstance(owner.value.func, ast.Name)
-                        and owner.value.func.id == "expect"
-                    ):
-                        is_expect_chain, base_matcher = True, attr
-                    elif (
-                        isinstance(owner, ast.Call)
-                        and isinstance(owner.func, ast.Name)
-                        and owner.func.id == "expect"
-                    ):
-                        is_expect_chain = True
-                        base_matcher = attr.removeprefix("not_") if attr.startswith("not_to_") else attr
+            if isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+                attr = node.func.attr
+                owner = node.func.value
+                # Check `expect(subject).[not_]to_*(...)` for real Python Playwright UI assertions.
+                is_expect_chain = False
+                base_matcher: str | None = None
+                expect_call: ast.Call | None = None
+                if (
+                    isinstance(owner, ast.Attribute)
+                    and owner.attr == "not_"
+                    and isinstance(owner.value, ast.Call)
+                    and isinstance(owner.value.func, ast.Name)
+                    and owner.value.func.id == "expect"
+                ):
+                    is_expect_chain, base_matcher, expect_call = True, attr, owner.value
+                elif (
+                    isinstance(owner, ast.Call)
+                    and isinstance(owner.func, ast.Name)
+                    and owner.func.id == "expect"
+                ):
+                    is_expect_chain, expect_call = True, owner
+                    base_matcher = attr.removeprefix("not_") if attr.startswith("not_to_") else attr
 
-                    if is_expect_chain:
-                        if base_matcher in MATCHER_STRENGTH:
-                            has_valid_expect = True
-                        else:
-                            errors.append(
-                                f"Test `{test_fn.name}` (line {node.lineno}) uses unsupported Playwright "
-                                f"assertion matcher `.{attr}(...)`; use a Python Playwright web-first matcher."
-                            )
-                    elif attr in PLAYWRIGHT_LOCATOR_METHODS:
+                if is_expect_chain and expect_call is not None:
+                    if base_matcher not in MATCHER_STRENGTH:
                         errors.append(
-                            f"Test `{test_fn.name}` (line {node.lineno}) calls raw "
-                            f"`{ast.unparse(node.func)}(...)` directly; move locators into the Page Object."
+                            f"Test `{test_fn.name}` (line {node.lineno}) uses unsupported Playwright "
+                            f"assertion matcher `.{attr}(...)`; use a Python Playwright web-first matcher."
                         )
-                    elif attr in LEGACY_PAGE_SELECTOR_METHODS and is_page_receiver(owner, page_aliases):
+                    elif len(expect_call.args) != 1 or not _is_valid_expect_subject(expect_call.args[0]):
                         errors.append(
-                            f"Test `{test_fn.name}` (line {node.lineno}) calls raw "
-                            f"`{ast.unparse(node.func)}(...)` directly; use a Page Object method instead."
+                            f"Test `{test_fn.name}` (line {node.lineno}) calls `{ast.unparse(expect_call)}` "
+                            "on a non-UI literal/expression; assert on a Playwright Page or Page Object Locator."
                         )
+                    else:
+                        has_valid_expect = True
             elif isinstance(node, ast.Assert) and _is_tautological_assert(node):
                 errors.append(
                     f"Test `{test_fn.name}` (line {node.lineno}) contains a tautological assertion "

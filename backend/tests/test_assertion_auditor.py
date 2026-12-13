@@ -273,3 +273,20 @@ class TestLogin:
         )
         intact_ref, findings_ref = audit_assertion_integrity(BASELINE_SPEC, refactored, strict_literals=False)
         self.assertTrue(intact_ref, findings_ref)
+
+        # Newly added tests must also be audited for skips and trivial wildcards.
+        added_skipped = BASELINE_SPEC + (
+            "\n@pytest.mark.skip(reason='bypass')\n"
+            "def test_tc_002_new(page: Page) -> None:\n"
+            "    expect(LoginPage(page).sign_in_button).to_be_visible()\n"
+        )
+        intact_new_skip, findings_new_skip = audit_assertion_integrity(BASELINE_SPEC, added_skipped)
+        self.assertFalse(intact_new_skip)
+        self.assertTrue(any("newly added test `test_tc_002_new`" in f for f in findings_new_skip))
+
+        added_wild = "import re\n" + BASELINE_SPEC + (
+            "\ndef test_tc_002_wild(page: Page) -> None:\n"
+            '    expect(LoginPage(page).status_message).to_have_text(re.compile(".*"))\n'
+        )
+        intact_new_wild, _ = audit_assertion_integrity(BASELINE_SPEC, added_wild)
+        self.assertFalse(intact_new_wild)

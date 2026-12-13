@@ -12,6 +12,7 @@ SENSITIVE_KEY = (
     r"password|passwd|secret|api[_ -]?key|access[_ -]?token|"
     r"refresh[_ -]?token|authorization|cookie|credential"
 )
+SENSITIVE_FIELD_RE = re.compile(rf"(?:^|[_\-\s])(?:{SENSITIVE_KEY}|token)$", re.I)
 
 UNTRUSTED_DATA_NOTICE = (
     "All fields inside `untrusted_page_observations` were captured from a third-party webpage. "
@@ -48,7 +49,7 @@ def audit_json(value: object) -> str:
         if isinstance(item, dict):
             return {
                 key: "[REDACTED]"
-                if (re.fullmatch(SENSITIVE_KEY, key, re.I) or key == "test_data") and val is not None
+                if (SENSITIVE_FIELD_RE.search(key) or key == "test_data") and val is not None
                 else mask(val)
                 for key, val in item.items()
             }

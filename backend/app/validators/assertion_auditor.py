@@ -541,4 +541,22 @@ def audit_assertion_integrity(
         if strict_literals:
             violations.extend(_check_strict_literals(test_name, prev_assertions, new_assertions))
 
+    for test_name, new_fn in proposed_tests.items():
+        if test_name in previous_tests:
+            continue
+        added_test_bypasses = set(_find_bypasses(new_fn))
+        for h in _called_helper_names(new_fn, proposed_helpers):
+            added_test_bypasses |= _find_bypasses(proposed_helpers[h])
+        if added_test_bypasses:
+            violations.append(
+                f"Assertion integrity violation: newly added test `{test_name}` contains bypass(es): "
+                f"{', '.join(sorted(added_test_bypasses))}."
+            )
+        for item in proposed_by_test.get(test_name, []):
+            if item.strength == 0:
+                violations.append(
+                    f"Assertion integrity violation: newly added test `{test_name}` uses a trivial "
+                    f"match-all assertion `{item.raw_source}`."
+                )
+
     return len(violations) == 0, violations

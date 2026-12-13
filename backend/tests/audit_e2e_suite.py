@@ -208,6 +208,13 @@ def run_section_b_security(audit: AuditRunner) -> None:
             for k, v in secrets.items():
                 if v in dumped or v in redact_log(f"Bearer {v}"):
                     issues.append(f"leaked {k}")
+            # Underscored credential keys not in env must still be masked by key name.
+            cfg_dumped = json.loads(audit_json({"MODEL_API_KEY": "raw-val", "GROQ_API_KEY": "raw-val2", "password_textbox": "E2"}))
+            if cfg_dumped["MODEL_API_KEY"] != "[REDACTED]" or cfg_dumped["GROQ_API_KEY"] != "[REDACTED]" or cfg_dumped["password_textbox"] != "E2":
+                issues.append("underscored key masking mismatch")
+            # Cloud calls must ignore invalid OLLAMA_NUM_CTX.
+            os.environ.update(MODEL_PROVIDER="groq", GROQ_API_KEY="gsk_TESTSECRET1234567890", OLLAMA_NUM_CTX="512")
+            prov.prepare_model_call(system="s", prompt={"x": 1}, schema_dict={"type": "object"}, agent_role="coder")
         finally:
             os.environ.clear()
             os.environ.update(saved)
@@ -239,6 +246,7 @@ def run_section_c_auditor(audit: AuditRunner) -> None:
         "module pytestmark.skip": mk(base_line, pre="pytestmark = pytest.mark.skip\n\n"),
         "polarity flip": mk('expect(lp.status_message).not_to_have_text("Invalid email")'),
         "renamed test": prev.replace("test_tc_001_err", "test_tc_001_renamed"),
+        "newly added skipped test": prev + "\n@pytest.mark.skip\ndef test_tc_002_new(page: Page) -> None:\n    expect(LoginPage(page).status_message).to_be_visible()\n",
     }
     def _check_cheats():
         missed = [name for name, code in cheats.items() if audit_assertion_integrity(prev, code, strict_literals=False)[0]]
@@ -275,6 +283,8 @@ def run_section_d_pom_locators(audit: AuditRunner) -> None:
             ("POM chained .locator", {"pom_extra": 'def g(self):\n    return self.email_textbox.locator("#bad")'}),
             ("POM legacy self.page.click", {"pom_extra": 'def g(self):\n    self.page.click("#bad")'}),
             ("Spec lp.page.locator", {"body": 'lp.page.locator("#bad").click()'}),
+            ("Spec helper raw locator", {"header": 'def _h(page: Page):\n    return page.locator("#bad")', "body": "_h(page)"}),
+            ("Spec non-UI expect('ok')", {"body": 'expect("ok").to_have_text("ok")'}),
             ("Spec JS .to_contain", {"body": 'expect(lp.email_textbox).to_contain("x")'}),
             ("Bare stem import", {"header": "from login_page import LoginPage as L2"}),
             ("Fresh if False expect", {"body": "if False:\n    expect(lp.email_textbox).to_be_visible()"}),

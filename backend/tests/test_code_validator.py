@@ -248,3 +248,24 @@ def test_tc_001_dup(page: Page) -> None:
         stem_spec = VALID_SPEC.replace("from pages.login_page import LoginPage", "from login_page import LoginPage")
         r_stem = validate_generated_code(make_payload(spec=stem_spec), FROZEN_ELEMENTS, ["TC-001"])
         self.assertFalse(r_stem.security_ok)
+
+        # 5. Raw locator hidden inside module-level helper in spec + constant `expect("ok")` rejected.
+        helper_spec = (
+            "from playwright.sync_api import Page, expect\n"
+            "from pages.login_page import LoginPage\n\n"
+            'def _sneak(page: Page):\n    return page.locator("#hidden")\n\n'
+            "def test_tc_001_helper(page: Page) -> None:\n"
+            "    lp = LoginPage(page)\n    _sneak(page)\n"
+            "    expect(lp.sign_in_button).to_be_visible()\n"
+        )
+        r_helper = validate_generated_code(make_payload(spec=helper_spec), FROZEN_ELEMENTS, ["TC-001"])
+        self.assertFalse(r_helper.pom_structure_ok)
+        self.assertTrue(any("page.locator" in e for e in r_helper.errors))
+
+        const_expect = VALID_SPEC.replace(
+            "expect(login_page.sign_in_button).to_be_visible()",
+            'expect("ok").to_have_text("ok")',
+        )
+        r_const = validate_generated_code(make_payload(spec=const_expect), FROZEN_ELEMENTS, ["TC-001"])
+        self.assertFalse(r_const.pom_structure_ok)
+        self.assertTrue(any("non-UI literal" in e for e in r_const.errors))

@@ -205,7 +205,7 @@ def route_after_validation(state: CodeGraphState) -> str:
     report = state.get("validation")
     if report is not None and report.passed:
         return END
-    max_retries = state.get("max_retries", MAX_CODER_RETRIES)
+    max_retries = min(MAX_CODER_RETRIES, max(0, state.get("max_retries", MAX_CODER_RETRIES)))
     # 1 initial attempt + up to `max_retries` repair turns = `max_retries + 1` total attempts.
     if state.get("attempt", 0) <= max_retries:
         return "run_coder"
@@ -257,7 +257,7 @@ async def run_code_workflow(
         "feedback": feedback,
         "failure_context": failure_context,
         "confirmed_changes": confirmed_changes or [],
-        "max_retries": max(0, max_retries),
+        "max_retries": min(MAX_CODER_RETRIES, max(0, max_retries)),
         "save_usage": save_usage,
         "session_id": session_id,
         "inspection_id": inspection_id,

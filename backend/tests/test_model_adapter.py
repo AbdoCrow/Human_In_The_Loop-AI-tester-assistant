@@ -385,3 +385,40 @@ class ModelAdapterStage1Tests(unittest.TestCase):
         self.assertNotIn("minLength", captured["format"]["properties"]["question"])
         self.assertEqual(len(saved), 1)
         self.assertEqual(saved[0].completion_tokens, 6144)
+
+    def test_audit_json_masks_underscored_keys_and_cloud_ignores_ollama_num_ctx(self):
+        from backend.app.agents.providers import prepare_model_call
+        from backend.app.agents.redaction import audit_json
+
+        dumped = json.loads(
+            audit_json({
+                "MODEL_API_KEY": "custom-unlisted-value",
+                "GROQ_API_KEY": "another-secret",
+                "DASHSCOPE_API_KEY": "dash-secret",
+                "password_textbox": "E2",
+                "total_tokens": 120,
+            })
+        )
+        self.assertEqual(dumped["MODEL_API_KEY"], "[REDACTED]")
+        self.assertEqual(dumped["GROQ_API_KEY"], "[REDACTED]")
+        self.assertEqual(dumped["DASHSCOPE_API_KEY"], "[REDACTED]")
+        self.assertEqual(dumped["password_textbox"], "E2")
+        self.assertEqual(dumped["total_tokens"], 120)
+
+        with patch.dict(
+            os.environ,
+            {
+                "MODEL_PROVIDER": "groq",
+                "GROQ_API_KEY": "gsk_test_1234567890",
+                "OLLAMA_NUM_CTX": "512",
+            },
+            clear=True,
+        ):
+            prepared = prepare_model_call(
+                system="Test",
+                prompt={"a": 1},
+                schema_dict=SampleReply.model_json_schema(),
+                agent_role="coder",
+            )
+        self.assertTrue(prepared.is_openai_compatible)
+        self.assertEqual(prepared.payload["max_tokens"], DEFAULT_CODER_NUM_PREDICT)
