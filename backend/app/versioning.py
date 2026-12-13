@@ -121,6 +121,32 @@ def render_canonical_text(artifact_type: ArtifactType, content: dict[str, object
     raise ValueError(f"Unknown artifact type: {artifact_type!r}")
 
 
+
+_EVIDENCE_KEYS = ("observed_facts", "confirmed_business_rules", "explicit_assumptions")
+
+
+def build_test_plan_content(workflow: dict[str, object]) -> dict[str, object]:
+    """Freeze the approved part of an assistant workflow into `test_plan` content."""
+    approved_ids = list(workflow.get("approved_ids") or [])
+    if not approved_ids:
+        raise ValueError("A test plan version needs at least one approved test case.")
+
+    cases_by_id = {case["test_id"]: case for case in workflow.get("cases") or []}
+    missing = [test_id for test_id in approved_ids if test_id not in cases_by_id]
+    if missing:
+        raise ValueError(f"Approved test IDs not found in the draft: {', '.join(missing)}")
+
+    context = workflow.get("context") or {}
+    evidence = workflow.get("evidence_summary") or {}
+    return {
+        "url": context.get("url"),
+        "testing_goal": context.get("testing_goal"),
+        "element_ids": sorted({element["element_id"] for element in context.get("elements") or []}),
+        "evidence_summary": {key: list(evidence.get(key) or []) for key in _EVIDENCE_KEYS},
+        "test_cases": [copy.deepcopy(cases_by_id[test_id]) for test_id in approved_ids],
+    }
+
+
 # Diff
 
 def compute_artifact_diff(
