@@ -13,6 +13,7 @@
 
 import { useState } from 'react'
 import {
+  approveArtifactVersion,
   diffArtifactVersions,
   getUsage,
   listArtifactVersions,
@@ -40,6 +41,7 @@ import {
 
 interface HistoryPageProps {
   sessionId: string | null
+  suiteId: string | null
   inspectionId: string | null
 }
 
@@ -88,7 +90,7 @@ function ModelSummary({ title, summary }: { title: string; summary: ModelUsageSu
   )
 }
 
-function VersionHistory({ sessionId }: { sessionId: string }) {
+function VersionHistory({ sessionId, suiteId }: { sessionId: string; suiteId: string | null }) {
   const [artifactType, setArtifactType] = useState<ArtifactType>('playwright_code')
   const [revision, setRevision] = useState(0)
   const [fromVersion, setFromVersion] = useState<number | null>(null)
@@ -98,7 +100,7 @@ function VersionHistory({ sessionId }: { sessionId: string }) {
 
   const versions = useAsyncData(
     `history-versions:${sessionId}:${artifactType}:${revision}`,
-    (signal) => listArtifactVersions(sessionId, artifactType, null, signal),
+    (signal) => listArtifactVersions(sessionId, artifactType, suiteId, signal),
   )
   const list = versions.data ?? []
   const latest = list[list.length - 1] ?? null
@@ -115,6 +117,25 @@ function VersionHistory({ sessionId }: { sessionId: string }) {
     return list.find((item) => item.version_id === versionId)?.version_number ?? null
   }
 
+  async function handleDecision(versionNumber: number, decision: 'approve' | 'reject') {
+    setIsRestoring(true)
+    setMessage(null)
+    try {
+      await approveArtifactVersion(sessionId, 'test_plan', versionNumber, decision, suiteId)
+      setRevision((value) => value + 1)
+      setMessage({
+        text: decision === 'approve'
+          ? `Test plan v${versionNumber} is approved. Generate code from it in Code review.`
+          : `Test plan v${versionNumber} was rejected.`,
+        isError: false,
+      })
+    } catch (error) {
+      setMessage({ text: errorMessage(error), isError: true })
+    } finally {
+      setIsRestoring(false)
+    }
+  }
+
   async function handleRestore(versionNumber: number) {
     setIsRestoring(true)
     setMessage(null)
@@ -125,7 +146,9 @@ function VersionHistory({ sessionId }: { sessionId: string }) {
       setRevision((value) => value + 1)
       setMessage({
         text: `Restored v${versionNumber} as the new v${restored.version_number}. Nothing was deleted; ` +
-          'review and approve it before use.',
+          (artifactType === 'test_plan'
+            ? 'approve it below before use.'
+            : 'review and approve it in Code review.'),
         isError: false,
       })
     } catch (error) {
@@ -201,6 +224,18 @@ function VersionHistory({ sessionId }: { sessionId: string }) {
                     >
                       Compare with previous
                     </button>
+                    {artifactType === 'test_plan' && item.approval_status === 'pending_review' && (
+                      <>
+                        <button type="button" className="text-button" disabled={isRestoring}
+                          onClick={() => void handleDecision(item.version_number, 'approve')}>
+                          Approve plan
+                        </button>
+                        <button type="button" className="text-button" disabled={isRestoring}
+                          onClick={() => void handleDecision(item.version_number, 'reject')}>
+                          Reject
+                        </button>
+                      </>
+                    )}
                     {!isLatest && (
                       <button
                         type="button"
@@ -355,7 +390,7 @@ function TelemetryDashboard({ sessionId, inspectionId }: { sessionId: string; in
   )
 }
 
-export default function HistoryPage({ sessionId, inspectionId }: HistoryPageProps) {
+export default function HistoryPage({ sessionId, suiteId, inspectionId }: HistoryPageProps) {
   if (!sessionId) {
     return (
       <div className="panel phase2-panel">
@@ -366,7 +401,7 @@ export default function HistoryPage({ sessionId, inspectionId }: HistoryPageProp
 
   return (
     <>
-      <VersionHistory sessionId={sessionId} />
+      <VersionHistory sessionId={sessionId} suiteId={suiteId} />
       <TelemetryDashboard sessionId={sessionId} inspectionId={inspectionId} />
     </>
   )

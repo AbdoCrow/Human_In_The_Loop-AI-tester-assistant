@@ -26,6 +26,7 @@ import { Icon } from '../components/Icon'
 import { StatusBadge } from '../components/StatusBadge'
 import { ValidationChecklist } from '../components/ValidationChecklist'
 import { useAsyncData } from '../hooks/useAsyncData'
+import { useStoredState } from '../hooks/useStoredState'
 import type { ArtifactVersionDetail, CodeArtifactPayload } from '../phase2Types'
 import { formatInspectionTime } from '../utils/inspection'
 import { approvalLabels, errorMessage, sourceActionLabels } from '../utils/phase2Format'
@@ -34,7 +35,14 @@ import type { NavigateTo } from './navigation'
 
 interface CodeReviewPageProps {
   sessionId: string | null
+  suiteId: string | null
   onNavigate: NavigateTo
+}
+
+interface EditDraft {
+  versionNumber: number
+  pom: string
+  spec: string
 }
 
 type Tab = 'pom' | 'spec' | 'diff'
@@ -47,25 +55,25 @@ function readCode(version: ArtifactVersionDetail): CodeArtifactPayload | null {
   }
 }
 
-export default function CodeReviewPage({ sessionId, onNavigate }: CodeReviewPageProps) {
+export default function CodeReviewPage({ sessionId, suiteId, onNavigate }: CodeReviewPageProps) {
+  const scope = `code:${sessionId}:${suiteId}`
   // Bumped after every change so lists and details reload.
-  const [revision, setRevision] = useState(0)
-  const [selectedNumber, setSelectedNumber] = useState<number | null>(null)
+  const [revision, setRevision] = useStoredState(`${scope}:revision`, 0)
+  const [editDraft, setEditDraft] = useStoredState<EditDraft | null>(`${scope}:draft`, null)
+  const [selectedNumber, setSelectedNumber] = useState<number | null>(editDraft?.versionNumber ?? null)
   const [tab, setTab] = useState<Tab>('pom')
-  const [isBusy, setIsBusy] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [feedback, setFeedback] = useState('')
-  const [editDraft, setEditDraft] = useState<{ pom: string; spec: string } | null>(null)
+  const [isBusy, setIsBusy] = useStoredState(`${scope}:busy`, false)
+  const [actionError, setActionError] = useStoredState<string | null>(`${scope}:error`, null)
+  const [notice, setNotice] = useStoredState<string | null>(`${scope}:notice`, null)
+  const [feedback, setFeedback] = useStoredState(`${scope}:feedback`, '')
 
   const versions = useAsyncData(
     sessionId ? `code-versions:${sessionId}:${revision}` : null,
-    (signal) => listArtifactVersions(sessionId!, 'playwright_code', null, signal),
+    (signal) => listArtifactVersions(sessionId!, 'playwright_code', suiteId, signal),
   )
   const versionList = versions.data ?? []
   const latest = versionList[versionList.length - 1] ?? null
   const currentNumber = selectedNumber ?? latest?.version_number ?? null
-  const suiteId = latest?.suite_id ?? null
 
   const detail = useAsyncData(
     sessionId && currentNumber ? `code-version:${sessionId}:${currentNumber}:${revision}` : null,
@@ -83,6 +91,13 @@ export default function CodeReviewPage({ sessionId, onNavigate }: CodeReviewPage
         sessionId!, 'playwright_code', currentNumber! - 1, currentNumber!, suiteId, signal,
       ),
   )
+
+  const plans = useAsyncData(
+    sessionId ? `code-plans:${sessionId}:${revision}` : null,
+    (signal) => listArtifactVersions(sessionId!, 'test_plan', suiteId, signal),
+  )
+  const approvedPlan = [...(plans.data ?? [])].reverse().find((plan) => plan.approval_status === 'approved')
+  const builtFromPlan = (plans.data ?? []).find((plan) => plan.version_id === version?.content.plan_version_id)
 
   async function perform(action: () => Promise<string | void>) {
     setIsBusy(true)
@@ -105,8 +120,8 @@ export default function CodeReviewPage({ sessionId, onNavigate }: CodeReviewPage
   }
 
   const handleGenerate = () => perform(async () => {
-    const plans = await listArtifactVersions(sessionId!, 'test_plan')
-    const approvedPlan = [...plans].reverse().find((plan) => plan.approval_status === 'approved')
+    const planList = await listArtifactVersions(sessionId!, 'test_plan', suiteId)
+    const approvedPlan = [...planList].reverse().find((plan) => plan.approval_status === 'approved')
     if (!approvedPlan) {
       throw new Error('Approve test cases first: code is generated from an approved test plan.')
     }
@@ -304,7 +319,14 @@ export default function CodeReviewPage({ sessionId, onNavigate }: CodeReviewPage
                     type="button"
                     className="button button-secondary"
                     disabled={isBusy}
-                    onClick={() => setEditDraft({ pom: code.page_object_code, spec: code.test_spec_code })}
+                    onClick={() => {
+                      setSelectedNumber(version.version_number)
+                      setEditDraft({
+                        versionNumber: version.version_number,
+                        pom: code.page_object_code,
+                        spec: code.test_spec_code,
+                      })
+                    }}
                   >
                     Edit code
                   </button>
@@ -314,6 +336,24 @@ export default function CodeReviewPage({ sessionId, onNavigate }: CodeReviewPage
           </div>
 
           <div className="code-side">
+            {approvedPlan && (
+              <section className="panel phase2-panel" aria-labelledby="regenerate-title">
+                <h2 id="regenerate-title">Generate from the test plan</h2>
+                <p className="muted-note">
+                  Latest approved plan: <strong>v{approvedPlan.version_number}</strong>.
+                  {builtFromPlan && ` The code you are viewing was built from plan v${builtFromPlan.version_number}.`}
+                </p>
+                <button
+                  type="button"
+                  className="button button-secondary"
+                  disabled={isBusy || Boolean(editDraft)}
+                  onClick={() => void handleGenerate()}
+                >
+                  <Icon name="sparkles" size={16} /> Generate from plan v{approvedPlan.version_number}
+                </button>
+              </section>
+            )}
+
             <section className="panel phase2-panel" aria-labelledby="validation-title">
               <h2 id="validation-title">Validation checklist</h2>
               {version && <ValidationChecklist report={version.validation} />}

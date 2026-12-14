@@ -11,6 +11,7 @@
 
 import { useEffect, useRef, useState } from 'react'
 import {
+  getArtifactVersion,
   getExecutionRun,
   listArtifactVersions,
   listExecutionRuns,
@@ -22,6 +23,7 @@ import { Icon } from '../components/Icon'
 import { NextStepCallout } from '../components/NextStepCallout'
 import { StatusBadge } from '../components/StatusBadge'
 import { useAsyncData } from '../hooks/useAsyncData'
+import { useStoredState } from '../hooks/useStoredState'
 import type { ExecutionCaseResult, ExecutionRunDetail } from '../phase2Types'
 import { formatInspectionTime } from '../utils/inspection'
 import { errorMessage, formatDuration, runStatusLabels } from '../utils/phase2Format'
@@ -29,8 +31,11 @@ import type { NavigateTo } from './navigation'
 
 interface TestRunsPageProps {
   sessionId: string | null
+  suiteId: string | null
   onNavigate: NavigateTo
 }
+
+const noIds: string[] = []
 
 function screenshotSrc(base64: string): string {
   return base64.startsWith('data:') ? base64 : `data:image/png;base64,${base64}`
@@ -93,19 +98,20 @@ function CaseCard({ test, onZoom }: { test: ExecutionCaseResult; onZoom: () => v
   )
 }
 
-export default function TestRunsPage({ sessionId, onNavigate }: TestRunsPageProps) {
-  const [revision, setRevision] = useState(0)
-  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
-  const [selectedRunId, setSelectedRunId] = useState<string | null>(null)
-  const [isRunning, setIsRunning] = useState(false)
-  const [isRevising, setIsRevising] = useState(false)
-  const [actionError, setActionError] = useState<string | null>(null)
-  const [feedback, setFeedback] = useState<string | null>(null)
+export default function TestRunsPage({ sessionId, suiteId, onNavigate }: TestRunsPageProps) {
+  const scope = `runs:${sessionId}:${suiteId}`
+  const [revision, setRevision] = useStoredState(`${scope}:revision`, 0)
+  const [selectedVersionId, setSelectedVersionId] = useStoredState<string | null>(`${scope}:version`, null)
+  const [selectedRunId, setSelectedRunId] = useStoredState<string | null>(`${scope}:run`, null)
+  const [isRunning, setIsRunning] = useStoredState(`${scope}:running`, false)
+  const [isRevising, setIsRevising] = useStoredState(`${scope}:revising`, false)
+  const [actionError, setActionError] = useStoredState<string | null>(`${scope}:error`, null)
+  const [feedback, setFeedback] = useStoredState<string | null>(`${scope}:feedback`, null)
   const [zoomed, setZoomed] = useState<ExecutionCaseResult | null>(null)
 
   const versions = useAsyncData(
     sessionId ? `run-versions:${sessionId}:${revision}` : null,
-    (signal) => listArtifactVersions(sessionId!, 'playwright_code', null, signal),
+    (signal) => listArtifactVersions(sessionId!, 'playwright_code', suiteId, signal),
   )
   const approved = (versions.data ?? []).filter((item) => item.approval_status === 'approved')
   const latestApproved = approved[approved.length - 1] ?? null
@@ -115,7 +121,9 @@ export default function TestRunsPage({ sessionId, onNavigate }: TestRunsPageProp
     sessionId ? `runs:${sessionId}:${revision}` : null,
     (signal) => listExecutionRuns(sessionId!, signal),
   )
-  const runList = [...(runs.data ?? [])].sort((a, b) => b.started_at.localeCompare(a.started_at))
+  // Runs of the selected suite only.
+  const suiteVersionIds = new Set((versions.data ?? []).map((item) => item.version_id))
+  const runList = (runs.data ?? []).filter((item) => suiteVersionIds.has(item.code_version_id)).sort((a, b) => b.started_at.localeCompare(a.started_at))
   const currentRunId = selectedRunId ?? runList[0]?.run_id ?? null
 
   const runDetail = useAsyncData(
@@ -124,13 +132,39 @@ export default function TestRunsPage({ sessionId, onNavigate }: TestRunsPageProp
   )
   const run = runDetail.data?.run_id === currentRunId ? runDetail.data : null
 
+  // The tests of the plan this code version was built from.
+  const tests = useAsyncData(
+    sessionId && codeVersion ? `run-tests:${sessionId}:${codeVersion.version_id}` : null,
+    async (signal) => {
+      const code = await getArtifactVersion(
+        sessionId!, 'playwright_code', codeVersion!.version_number, codeVersion!.suite_id, signal,
+      )
+      const plans = await listArtifactVersions(sessionId!, 'test_plan', codeVersion!.suite_id, signal)
+      const plan = plans.find((item) => item.version_id === code.content.plan_version_id)
+      const cases = plan && (await getArtifactVersion(
+        sessionId!, 'test_plan', plan.version_number, plan.suite_id, signal,
+      )).content.test_cases
+      return {
+        versionId: code.version_id,
+        list: (Array.isArray(cases) ? cases : []).map((item: { test_id?: unknown; title?: unknown }) => ({
+          id: String(item.test_id), title: String(item.title ?? ''),
+        })),
+      }
+    },
+  )
+  const testList = tests.data && tests.data.versionId === codeVersion?.version_id ? tests.data.list : []
+  // Stored as the unticked IDs, so every test is selected by default.
+  const [skipped, setSkipped] = useStoredState(`${scope}:skipped:${codeVersion?.version_id}`, noIds)
+  const chosen = testList.filter((test) => !skipped.includes(test.id)).map((test) => test.id)
+  const isSubset = testList.length > 0 && chosen.length < testList.length
+
   async function handleRun() {
     if (!codeVersion) return
     setIsRunning(true)
     setActionError(null)
     setFeedback(null)
     try {
-      const result = await runApprovedTests(sessionId!, codeVersion.version_id)
+      const result = await runApprovedTests(sessionId!, codeVersion.version_id, isSubset ? chosen : undefined)
       setSelectedRunId(result.run_id)
       setRevision((value) => value + 1)
     } catch (error) {
@@ -209,11 +243,29 @@ export default function TestRunsPage({ sessionId, onNavigate }: TestRunsPageProp
                 ))}
               </select>
             </div>
-            <button type="button" className="button button-primary" disabled={isRunning || !codeVersion} onClick={() => void handleRun()}>
+            <button type="button" className="button button-primary" disabled={isRunning || !codeVersion || (testList.length > 0 && chosen.length === 0)} onClick={() => void handleRun()}>
               {isRunning ? <span className="loading-spinner" aria-hidden="true" /> : <Icon name="play" size={16} />}
-              {isRunning ? 'Running tests…' : 'Run Approved Tests (Visible Browser)'}
+              {isRunning ? 'Running tests…' : isSubset
+                ? `Run ${chosen.length} Selected (Visible Browser)`
+                : 'Run Approved Tests (Visible Browser)'}
             </button>
           </div>
+        )}
+        {latestApproved && testList.length > 1 && (
+          <fieldset className="test-picker" disabled={isRunning}>
+            <legend>Tests to run</legend>
+            {testList.map((test) => (
+              <label key={test.id}>
+                <input
+                  type="checkbox"
+                  checked={!skipped.includes(test.id)}
+                  onChange={() => setSkipped((ids) => ids.includes(test.id)
+                    ? ids.filter((id) => id !== test.id) : [...ids, test.id])}
+                />{' '}
+                {test.id} — {test.title}
+              </label>
+            ))}
+          </fieldset>
         )}
       </div>
 

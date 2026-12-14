@@ -11,7 +11,7 @@
  *   approving the repaired version for a rerun.
  */
 
-import { useMemo, useState } from 'react'
+import { useMemo } from 'react'
 import {
   clarifyMaintenanceReport,
   decideMaintenanceRepair,
@@ -24,6 +24,7 @@ import { Icon } from '../components/Icon'
 import { StatusBadge } from '../components/StatusBadge'
 import { ValidationChecklist } from '../components/ValidationChecklist'
 import { useAsyncData } from '../hooks/useAsyncData'
+import { useStoredState } from '../hooks/useStoredState'
 import type { CandidateEvidence, LocatorDiffItem, MaintenanceReportResponse } from '../phase2Types'
 import { parseUnifiedDiff } from '../utils/diff'
 import {
@@ -36,6 +37,7 @@ import type { NavigateTo } from './navigation'
 
 interface MaintenancePageProps {
   sessionId: string | null
+  suiteId: string | null
   onNavigate: NavigateTo
 }
 
@@ -43,6 +45,8 @@ interface Selection {
   candidateId: string | null
   guidance: string
 }
+
+const noSelections: Record<string, Selection> = {}
 
 function SignalBreakdown({ candidate }: { candidate: CandidateEvidence }) {
   const signals = Object.entries(candidate.signal_scores)
@@ -93,18 +97,19 @@ function DiffRow({ item }: { item: LocatorDiffItem }) {
   )
 }
 
-export default function MaintenancePage({ sessionId, onNavigate }: MaintenancePageProps) {
-  const [selectedVersionId, setSelectedVersionId] = useState<string | null>(null)
-  const [url, setUrl] = useState('')
-  const [report, setReport] = useState<MaintenanceReportResponse | null>(null)
-  const [selections, setSelections] = useState<Record<string, Selection>>({})
-  const [isBusy, setIsBusy] = useState(false)
-  const [busyLabel, setBusyLabel] = useState('')
-  const [actionError, setActionError] = useState<string | null>(null)
+export default function MaintenancePage({ sessionId, suiteId, onNavigate }: MaintenancePageProps) {
+  const scope = `maintain:${sessionId}:${suiteId}`
+  const [selectedVersionId, setSelectedVersionId] = useStoredState<string | null>(`${scope}:version`, null)
+  const [url, setUrl] = useStoredState(`${scope}:url`, '')
+  const [report, setReport] = useStoredState<MaintenanceReportResponse | null>(`${scope}:report`, null)
+  const [selections, setSelections] = useStoredState(`${scope}:selections`, noSelections)
+  const [isBusy, setIsBusy] = useStoredState(`${scope}:busy`, false)
+  const [busyLabel, setBusyLabel] = useStoredState(`${scope}:busy-label`, '')
+  const [actionError, setActionError] = useStoredState<string | null>(`${scope}:error`, null)
 
   const versions = useAsyncData(
     sessionId ? `maintain-versions:${sessionId}:${report?.applied_code_version_id ?? ''}` : null,
-    (signal) => listArtifactVersions(sessionId!, 'playwright_code', null, signal),
+    (signal) => listArtifactVersions(sessionId!, 'playwright_code', suiteId, signal),
   )
   const approved = (versions.data ?? []).filter((item) => item.approval_status === 'approved')
   const latestApproved = approved[approved.length - 1] ?? null

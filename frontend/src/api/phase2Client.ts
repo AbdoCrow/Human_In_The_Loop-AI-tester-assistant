@@ -353,6 +353,33 @@ export async function diffArtifactVersions(
   return diff
 }
 
+/** Approval gate for any artifact type, e.g. a restored test plan. */
+export async function approveArtifactVersion(
+  sessionId: string,
+  artifactType: ArtifactType,
+  versionNumber: number,
+  decision: 'approve' | 'reject',
+  suiteId?: string | null,
+  signal?: AbortSignal,
+): Promise<ArtifactVersionDetail> {
+  const query = await suiteQuery(sessionId, suiteId, signal)
+  const response = await requestJson(
+    withQuery(
+      sessionPath(
+        sessionId,
+        `/artifacts/${encodeURIComponent(artifactType)}/versions/${encodeURIComponent(versionNumber)}/approve`,
+      ),
+      query,
+    ),
+    { method: 'POST', body: { decision }, signal },
+  )
+  const version = expectSession(readArtifactVersionDetail(response), sessionId)
+  if (version.artifact_type !== artifactType || version.version_number !== versionNumber) {
+    throw new ApiError('The API returned a different version than the one reviewed.')
+  }
+  return version
+}
+
 export async function restoreArtifactVersion(
   sessionId: string,
   artifactType: ArtifactType,

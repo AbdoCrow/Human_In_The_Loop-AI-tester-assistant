@@ -3077,3 +3077,27 @@ input::placeholder {
   line-height: 1.55;
   color: var(--muted);
 }
+
+.suite-picker {
+  margin-bottom: 14px;
+}
+
+.suite-picker select {
+  min-width: 0;
+  max-width: min(560px, 100%);
+  min-height: 36px;
+  padding: 6px 10px;
+  border: 1px solid #dcd7e6;
+  border-radius: 7px;
+  background: #fff;
+  font-size: 13px;
+  color: inherit;
+}
+
+.test-picker {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 14px;
+  font-size: 13px;
+}

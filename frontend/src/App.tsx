@@ -8,6 +8,7 @@ import {
 import { EmptyState } from './components/EmptyState'
 import { AssistantResponse } from './components/AssistantResponse'
 import { Icon, type IconName } from './components/Icon'
+import { SuiteScope } from './components/SuiteScope'
 import { WorkflowSteps } from './components/WorkflowSteps'
 import { useInspectionWorkspace } from './hooks/useInspectionWorkspace'
 import { useAssistant } from './hooks/useAssistant'
@@ -329,16 +330,25 @@ function App() {
             />
           )}
 
-          {currentPage === 'code' && (
-            <CodeReviewPage sessionId={hasSession ? sessionId : null} onNavigate={navigateToPage} />
-          )}
-
-          {currentPage === 'runs' && (
-            <TestRunsPage sessionId={hasSession ? sessionId : null} onNavigate={navigateToPage} />
-          )}
-
-          {currentPage === 'maintain' && (
-            <MaintenancePage sessionId={hasSession ? sessionId : null} onNavigate={navigateToPage} />
+          {(currentPage === 'code' || currentPage === 'runs' || currentPage === 'maintain') && (
+            <SuiteScope
+              key={sessionId}
+              sessionId={hasSession ? sessionId : null}
+              url={activeInspection?.url ?? null}
+              goal={assistant.goal}
+              refreshKey={currentPage}
+            >
+              {(suiteId) => {
+                const props = {
+                  sessionId: hasSession ? sessionId : null,
+                  suiteId,
+                  onNavigate: navigateToPage,
+                }
+                if (currentPage === 'code') return <CodeReviewPage key={suiteId} {...props} />
+                if (currentPage === 'runs') return <TestRunsPage key={suiteId} {...props} />
+                return <MaintenancePage key={suiteId} {...props} />
+              }}
+            </SuiteScope>
           )}
 
           {currentPage === 'overview' && (
@@ -382,10 +392,22 @@ function App() {
               <div className="page-heading">
                 <h1 id="history-title">History &amp; telemetry</h1>
               </div>
-              <HistoryPage
+              <SuiteScope
+                key={sessionId}
                 sessionId={hasSession ? sessionId : null}
-                inspectionId={activeInspection?.inspection_id ?? null}
-              />
+                url={activeInspection?.url ?? null}
+                goal={assistant.goal}
+                refreshKey={currentPage}
+              >
+                {(suiteId) => (
+                  <HistoryPage
+                    key={suiteId}
+                    sessionId={hasSession ? sessionId : null}
+                    suiteId={suiteId}
+                    inspectionId={activeInspection?.inspection_id ?? null}
+                  />
+                )}
+              </SuiteScope>
               <h2 className="section-title">Inspected pages</h2>
               <div className="panel history-panel" aria-busy={isBusy}>
                 {status === 'loading-session' ? (
