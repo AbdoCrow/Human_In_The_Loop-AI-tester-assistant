@@ -1,16 +1,21 @@
 import os
 from contextlib import asynccontextmanager
-from backend.app.routes.assistant import router as assistant_router
+
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from backend.app.routes.inspection import router as inspection_router
-from backend.app.routes.scope import router as scope_router
-from backend.app.routes.sessions import router as sessions_router
-from runner.main import InspectionRunner
 from backend.app.config import get_settings
 from backend.app.persistence import SessionRepository
+from backend.app.routes.assistant import router as assistant_router
+from backend.app.routes.code import router as code_router
+from backend.app.routes.executions import router as executions_router
+from backend.app.routes.inspection import router as inspection_router
+from backend.app.routes.maintenance import router as maintenance_router
+from backend.app.routes.scope import router as scope_router
+from backend.app.routes.sessions import router as sessions_router
 from backend.app.routes.usage import router as usage_router
+from backend.app.routes.versions import router as versions_router
+from runner.main import InspectionRunner
 
 
 @asynccontextmanager
@@ -43,8 +48,8 @@ app.include_router(inspection_router)
 app.include_router(scope_router)
 app.include_router(usage_router)
 app.include_router(assistant_router)
-# TODO(Member 3): Register Phase 2 routers once schemas & stub responses are frozen:
-# - backend.app.routes.code.router
-# - backend.app.routes.executions.router
-# - backend.app.routes.maintenance.router
-# - backend.app.routes.versions.router
+
+app.include_router(code_router)
+app.include_router(executions_router)
+app.include_router(maintenance_router)
+app.include_router(versions_router)
