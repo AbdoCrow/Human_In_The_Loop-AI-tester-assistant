@@ -2,25 +2,73 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Demo Store v1 — Baseline</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 2rem; color: #1a1a1a; }
+    main { max-width: 720px; margin: 0 auto; }
+    section { margin-bottom: 2.5rem; padding: 1.25rem; border: 1px solid #ddd; border-radius: 8px; }
+    h1 { margin-top: 0; }
+    label { display: block; margin: 0.75rem 0 0.25rem; font-weight: 600; }
+    input, select { width: 100%; padding: 0.5rem; box-sizing: border-box; }
+    .actions { display: flex; gap: 0.75rem; margin-top: 1rem; }
+    button { padding: 0.5rem 1rem; cursor: pointer; }
+    ul { padding-left: 1.25rem; }
+    [role="status"] { margin-top: 0.75rem; min-height: 1.2em; color: #0b5; }
+  </style>
 </head>
 <body>
-  <!-- TODO(Member 2): Expand this local demo site v1 (baseline) with clean multi-control
-       workflows (e.g. login form + item checkout/filter) for Phase 2 development & rehearsal. -->
   <main>
     <h1>Demo Portal (v1)</h1>
-    <form id="login-form">
-      <label for="email-input">Email</label>
-      <input id="email-input" name="email" type="email" data-testid="login-email" placeholder="you@example.com" />
 
-      <label for="password-input">Password</label>
-      <input id="password-input" name="password" type="password" data-testid="login-password" />
+    <section id="auth" aria-label="Account sign in">
+      <h2>Sign in</h2>
+      <form id="login-form">
+        <label for="email-input">Email</label>
+        <input id="email-input" name="email" type="email" data-testid="login-email" placeholder="you@example.com" />
 
-      <button id="submit-btn" type="submit" data-testid="login-submit">Sign In</button>
-    </form>
-    <p id="status-message" role="status"></p>
+        <label for="password-input">Password</label>
+        <input id="password-input" name="password" type="password" data-testid="login-password" />
+
+        <div class="actions">
+          <button id="submit-btn" type="submit" data-testid="login-submit">Sign In</button>
+        </div>
+      </form>
+      <p id="status-message" role="status"></p>
+    </section>
+
+    <section id="catalog" aria-label="Product catalog">
+      <h2>Catalog</h2>
+      <form id="filter-form">
+        <label for="category-select">Category</label>
+        <select id="category-select" name="category" data-testid="catalog-category">
+          <option value="all">All</option>
+          <option value="books">Books</option>
+          <option value="electronics">Electronics</option>
+        </select>
+
+        <label for="search-input">Search</label>
+        <input id="search-input" name="q" type="search" data-testid="catalog-search" placeholder="Search products" />
+
+        <div class="actions">
+          <button id="apply-filters-btn" type="submit" data-testid="catalog-apply">Apply Filters</button>
+          <button id="reset-filters-btn" type="reset" data-testid="catalog-reset">Reset</button>
+        </div>
+      </form>
+      <ul id="product-list" role="list"></ul>
+      <p id="catalog-status" role="status"></p>
+    </section>
   </main>
+
   <script>
+    const PRODUCTS = [
+      { name: 'Clean Code', category: 'books' },
+      { name: 'The Pragmatic Programmer', category: 'books' },
+      { name: 'Wireless Mouse', category: 'electronics' },
+      { name: 'Mechanical Keyboard', category: 'electronics' },
+      { name: 'USB-C Hub', category: 'electronics' }
+    ];
+
     document.getElementById('login-form').addEventListener('submit', (event) => {
       event.preventDefault();
       const email = document.getElementById('email-input').value.trim();
@@ -32,6 +80,33 @@
         status.textContent = `Welcome, ${email}`;
       }
     });
+
+    function renderCatalog() {
+      const category = document.getElementById('category-select').value;
+      const query = document.getElementById('search-input').value.trim().toLowerCase();
+      const list = document.getElementById('product-list');
+      const status = document.getElementById('catalog-status');
+      const matches = PRODUCTS.filter((product) => {
+        const categoryOk = category === 'all' || product.category === category;
+        const queryOk = !query || product.name.toLowerCase().includes(query);
+        return categoryOk && queryOk;
+      });
+      list.replaceChildren(...matches.map((product) => {
+        const item = document.createElement('li');
+        item.textContent = product.name;
+        return item;
+      }));
+      status.textContent = `${matches.length} product(s) found.`;
+    }
+
+    document.getElementById('filter-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      renderCatalog();
+    });
+    document.getElementById('filter-form').addEventListener('reset', () => {
+      requestAnimationFrame(renderCatalog);
+    });
+    renderCatalog();
   </script>
 </body>
 </html>

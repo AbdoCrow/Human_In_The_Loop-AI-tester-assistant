@@ -2,32 +2,88 @@
 <html lang="en">
 <head>
   <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Demo Store v2 — Modified for Maintenance Testing</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; padding: 2rem; color: #1a1a1a; }
+    main { max-width: 720px; margin: 0 auto; }
+    section { margin-bottom: 2.5rem; padding: 1.25rem; border: 1px solid #ddd; border-radius: 8px; }
+    h1 { margin-top: 0; }
+    label { display: block; margin: 0.75rem 0 0.25rem; font-weight: 600; }
+    input, select { width: 100%; padding: 0.5rem; box-sizing: border-box; }
+    .actions { display: flex; gap: 0.75rem; margin-top: 1rem; }
+    button { padding: 0.5rem 1rem; cursor: pointer; }
+    ul { padding-left: 1.25rem; }
+    [role="status"] { margin-top: 0.75rem; min-height: 1.2em; color: #0b5; }
+  </style>
 </head>
 <body>
-  <!-- TODO(Member 2): Keep three deliberate v2 scenarios for Week 13 demo rehearsal:
-       1. Clear locator change: `login-email` renamed to `account-email-field` (same label/form/type).
-       2. Ambiguous change: original single `Sign In` button replaced by two similar submit actions.
-       3. Optional `?bug=1` query mode introducing a real validation bug to verify assertions fail visibly. -->
+  <!--
+    v2 differs from v1 in three deliberate ways, used by the maintenance diff engine:
+      1. Clear locator change: the email field's id/data-testid were renamed
+         (email-input/login-email -> account-email/account-email-field) while its
+         label, form, name, type, and placeholder stayed the same.
+      2. Ambiguous change: v1's single "Sign In" button became two similar submit
+         actions ("Sign In (Member)" and "Sign In (Guest)").
+      3. Append ?bug=1 to the URL to skip login validation, exposing a real
+         application bug so correct assertions fail visibly.
+    The catalog section is intentionally identical to v1 (unchanged locators).
+  -->
   <main>
     <h1>Demo Portal (v2)</h1>
-    <form id="login-form">
-      <label for="account-email">Email</label>
-      <input id="account-email" name="email" type="email" data-testid="account-email-field" placeholder="you@example.com" />
 
-      <label for="password-input">Password</label>
-      <input id="password-input" name="password" type="password" data-testid="login-password" />
+    <section id="auth" aria-label="Account sign in">
+      <h2>Sign in</h2>
+      <form id="login-form">
+        <label for="account-email">Email</label>
+        <input id="account-email" name="email" type="email" data-testid="account-email-field" placeholder="you@example.com" />
 
-      <div class="actions">
-        <button id="member-signin-btn" type="submit" data-testid="member-signin">Sign In (Member)</button>
-        <button id="guest-signin-btn" type="button" data-testid="guest-signin">Sign In (Guest)</button>
-      </div>
-    </form>
-    <p id="status-message" role="status"></p>
+        <label for="password-input">Password</label>
+        <input id="password-input" name="password" type="password" data-testid="login-password" />
+
+        <div class="actions">
+          <button id="member-signin-btn" type="submit" data-testid="member-signin">Sign In (Member)</button>
+          <button id="guest-signin-btn" type="button" data-testid="guest-signin">Sign In (Guest)</button>
+        </div>
+      </form>
+      <p id="status-message" role="status"></p>
+    </section>
+
+    <section id="catalog" aria-label="Product catalog">
+      <h2>Catalog</h2>
+      <form id="filter-form">
+        <label for="category-select">Category</label>
+        <select id="category-select" name="category" data-testid="catalog-category">
+          <option value="all">All</option>
+          <option value="books">Books</option>
+          <option value="electronics">Electronics</option>
+        </select>
+
+        <label for="search-input">Search</label>
+        <input id="search-input" name="q" type="search" data-testid="catalog-search" placeholder="Search products" />
+
+        <div class="actions">
+          <button id="apply-filters-btn" type="submit" data-testid="catalog-apply">Apply Filters</button>
+          <button id="reset-filters-btn" type="reset" data-testid="catalog-reset">Reset</button>
+        </div>
+      </form>
+      <ul id="product-list" role="list"></ul>
+      <p id="catalog-status" role="status"></p>
+    </section>
   </main>
+
   <script>
+    const PRODUCTS = [
+      { name: 'Clean Code', category: 'books' },
+      { name: 'The Pragmatic Programmer', category: 'books' },
+      { name: 'Wireless Mouse', category: 'electronics' },
+      { name: 'Mechanical Keyboard', category: 'electronics' },
+      { name: 'USB-C Hub', category: 'electronics' }
+    ];
+
     const buggy = new URLSearchParams(window.location.search).get('bug') === '1';
-    document.getElementById('login-form').addEventListener('submit', (event) => {
+
+    function handleLogin(event) {
       event.preventDefault();
       const email = document.getElementById('account-email').value.trim();
       const password = document.getElementById('password-input').value;
@@ -37,7 +93,40 @@
       } else {
         status.textContent = `Welcome, ${email}`;
       }
+    }
+
+    document.getElementById('login-form').addEventListener('submit', handleLogin);
+    document.getElementById('guest-signin-btn').addEventListener('click', () => {
+      const status = document.getElementById('status-message');
+      status.textContent = 'Welcome, guest';
     });
+
+    function renderCatalog() {
+      const category = document.getElementById('category-select').value;
+      const query = document.getElementById('search-input').value.trim().toLowerCase();
+      const list = document.getElementById('product-list');
+      const status = document.getElementById('catalog-status');
+      const matches = PRODUCTS.filter((product) => {
+        const categoryOk = category === 'all' || product.category === category;
+        const queryOk = !query || product.name.toLowerCase().includes(query);
+        return categoryOk && queryOk;
+      });
+      list.replaceChildren(...matches.map((product) => {
+        const item = document.createElement('li');
+        item.textContent = product.name;
+        return item;
+      }));
+      status.textContent = `${matches.length} product(s) found.`;
+    }
+
+    document.getElementById('filter-form').addEventListener('submit', (event) => {
+      event.preventDefault();
+      renderCatalog();
+    });
+    document.getElementById('filter-form').addEventListener('reset', () => {
+      requestAnimationFrame(renderCatalog);
+    });
+    renderCatalog();
   </script>
 </body>
 </html>
