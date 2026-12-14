@@ -11,14 +11,17 @@ import { Icon, type IconName } from './components/Icon'
 import { WorkflowSteps } from './components/WorkflowSteps'
 import { useInspectionWorkspace } from './hooks/useInspectionWorkspace'
 import { useAssistant } from './hooks/useAssistant'
+import CodeReviewPage from './pages/CodeReviewPage'
+import HistoryPage from './pages/HistoryPage'
 import InspectionPage from './pages/InspectionPage'
+import MaintenancePage from './pages/MaintenancePage'
+import TestRunsPage from './pages/TestRunsPage'
 import TestingGoalPage from './pages/TestingGoalPage'
+import type { Page } from './pages/navigation'
 import { formatInspectionTime } from './utils/inspection'
 
-// TODO(Member 4): Expand Page union to include 'code' | 'runs' | 'maintain', wire
-// navigationItems below to CodeReviewPage, TestRunsPage, MaintenancePage, and HistoryPage,
-// and surface Observed Facts / Confirmed Rules / Assumptions badges on the Test Cases view.
-type Page = 'overview' | 'inspect' | 'goal' | 'history'
+/** Which workflow step (Inspect, Design, Review code, Run, Maintain) each page belongs to. */
+const workflowStepPages: Page[] = ['inspect', 'goal', 'code', 'runs', 'maintain']
 
 interface NavigationItem {
   label: string
@@ -31,9 +34,10 @@ const mobileMediaQuery = '(max-width: 699px)'
 const navigationItems: NavigationItem[] = [
   { label: 'Overview', icon: 'home', page: 'overview' },
   { label: 'Inspect page', icon: 'search', page: 'inspect' },
-  { label: 'Test cases', icon: 'checkbox' },
-  { label: 'Code review', icon: 'code' },
-  { label: 'Test runs', icon: 'play' },
+  { label: 'Test cases', icon: 'checkbox', page: 'goal' },
+  { label: 'Code review', icon: 'code', page: 'code' },
+  { label: 'Test runs', icon: 'play', page: 'runs' },
+  { label: 'Maintenance', icon: 'refresh', page: 'maintain' },
   { label: 'History', icon: 'history', page: 'history' },
 ]
 
@@ -188,8 +192,7 @@ function App() {
 
         <nav className="navigation" aria-label="Main navigation">
           {navigationItems.map((item) => {
-            const isActive = item.page === currentPage ||
-              (item.page === 'inspect' && currentPage === 'goal')
+            const isActive = item.page === currentPage
             const isUnavailable = !item.page
 
             return (
@@ -260,7 +263,10 @@ function App() {
         </header>
 
         <main id="main-content" tabIndex={-1}>
-          <WorkflowSteps currentStep={currentPage === 'goal' ? 1 : 0} />
+          <WorkflowSteps
+            currentStep={workflowStepPages.indexOf(currentPage)}
+            onSelectStep={(step) => navigateToPage(workflowStepPages[step])}
+          />
 
           {error && (
             <div className="request-error" role="alert">
@@ -319,7 +325,20 @@ function App() {
               onReviewAction={assistant.workflowAction}
               onToggleElement={toggleElement}
               onBack={() => navigateToPage('inspect')}
+              onContinue={() => navigateToPage('code')}
             />
+          )}
+
+          {currentPage === 'code' && (
+            <CodeReviewPage sessionId={hasSession ? sessionId : null} onNavigate={navigateToPage} />
+          )}
+
+          {currentPage === 'runs' && (
+            <TestRunsPage sessionId={hasSession ? sessionId : null} onNavigate={navigateToPage} />
+          )}
+
+          {currentPage === 'maintain' && (
+            <MaintenancePage sessionId={hasSession ? sessionId : null} onNavigate={navigateToPage} />
           )}
 
           {currentPage === 'overview' && (
@@ -361,8 +380,13 @@ function App() {
           {currentPage === 'history' && (
             <section className="page-content" aria-labelledby="history-title">
               <div className="page-heading">
-                <h1 id="history-title">Inspection history</h1>
+                <h1 id="history-title">History &amp; telemetry</h1>
               </div>
+              <HistoryPage
+                sessionId={hasSession ? sessionId : null}
+                inspectionId={activeInspection?.inspection_id ?? null}
+              />
+              <h2 className="section-title">Inspected pages</h2>
               <div className="panel history-panel" aria-busy={isBusy}>
                 {status === 'loading-session' ? (
                   <div className="request-loading" role="status">

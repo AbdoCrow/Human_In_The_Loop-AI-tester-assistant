@@ -2,6 +2,7 @@ import type { FormEvent } from 'react'
 import { AssistantResponse } from '../components/AssistantResponse'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
+import { NextStepCallout } from '../components/NextStepCallout'
 import { TestingGoalInput } from '../components/TestingGoalInput'
 import { TestCaseReview } from '../components/TestCaseReview'
 import type { AssistantMessage, AssistantWorkflow, Inspection, ReviewAction, TestCase } from '../types'
@@ -26,6 +27,8 @@ interface TestingGoalPageProps {
   onReviewAction: (action: ReviewAction, cases?: TestCase[]) => Promise<void>
   onToggleElement: (elementId: string) => void
   onBack: () => void
+  /** Opens Code review once test cases are approved. */
+  onContinue: () => void
 }
 
 export default function TestingGoalPage({
@@ -47,6 +50,7 @@ export default function TestingGoalPage({
   onReviewAction,
   onToggleElement,
   onBack,
+  onContinue,
 }: TestingGoalPageProps) {
   const selectedElements = inspection.elements.flatMap((element) => {
     const id = getElementId(element)
@@ -60,6 +64,7 @@ export default function TestingGoalPage({
   const hasRequestContext = hasSession && selectedElements.length > 0 && !isBusy
   const canAnalyze = hasRequestContext && goal.trim().length > 0
   const needsClarification = workflow?.stage === 'clarification'
+  const casesApproved = workflow?.stage === 'cases_approved' && workflow.approved_ids.length > 0
   const canSend =
     hasRequestContext && needsClarification && draftMessage.trim().length > 0
 
@@ -165,19 +170,39 @@ export default function TestingGoalPage({
           onAction={onReviewAction} onRegenerate={onAnalyze} disabled={!canAnalyze} />
       )}
 
+      {casesApproved && (
+        <NextStepCallout
+          title={`${workflow.approved_ids.length} test case${workflow.approved_ids.length === 1 ? '' : 's'} approved`}
+          description="Next, generate the Playwright page object and tests from them, then review the code."
+          actionLabel="Go to code review"
+          onAction={onContinue}
+        />
+      )}
+
       <footer className="goal-footer">
         <button className="button button-secondary" onClick={onBack}>
           <Icon name="arrow-left" size={20} />
           Back to inspection
         </button>
-        <button
-          className="button button-primary"
-          disabled
-          title="Separate goal saving is unavailable"
-        >
-          <Icon name="save" size={19} />
-          Save goal
-        </button>
+        <div className="goal-footer-actions">
+          <button
+            className="button button-secondary"
+            disabled
+            title="Separate goal saving is unavailable"
+          >
+            <Icon name="save" size={19} />
+            Save goal
+          </button>
+          <button
+            className="button button-primary"
+            disabled={!casesApproved}
+            title={casesApproved ? undefined : 'Approve test cases first'}
+            onClick={onContinue}
+          >
+            Continue to code review
+            <Icon name="arrow-right" size={19} />
+          </button>
+        </div>
       </footer>
     </section>
   )

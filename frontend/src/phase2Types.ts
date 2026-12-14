@@ -167,3 +167,64 @@ export interface MaintenanceReportResponse {
   proposed_unified_diff: string | null
   applied_code_version_id: string | null
 }
+
+export interface CodeEditPayload {
+  page_object_code: string
+  test_spec_code: string
+  element_bindings?: Record<string, string>
+}
+
+// ─── Model & execution telemetry (`GET /sessions/{id}/usage`) ────────────────
+// Optional fields arrive once the `storage-phase2` branch is merged.
+
+export interface ModelCallRecord {
+  call_id: number
+  session_id: string
+  inspection_id: string | null
+  model: string
+  provider: string | null
+  setup: string | null
+  purpose: string | null
+  agent_role: string | null
+  artifact_version_id: string | null
+  element_ids: string[]
+  prompt_tokens: number | null
+  completion_tokens: number | null
+  total_tokens: number | null
+  tokens_estimated: boolean
+  reused: boolean
+  /** Model time only; never includes browser or test execution time. */
+  response_time_ms: number
+  created_at: string
+}
+
+export interface ModelUsageSummary {
+  call_count: number
+  fresh_call_count: number
+  reused_call_count: number
+  total_tokens: number | null
+  tokens_estimated: boolean
+  average_response_time_ms: number | null
+  average_total_tokens: number | null
+}
+
+/** Browser/test execution timing only. Never blended with model response time. */
+export interface ExecutionTelemetrySummary {
+  run_count: number
+  passed_run_count: number
+  failed_run_count: number
+  error_run_count: number
+  timeout_run_count: number
+  total_case_count: number
+  total_execution_duration_ms: number
+  average_execution_duration_ms: number | null
+  max_execution_duration_ms: number | null
+}
+
+export interface UsageResponse {
+  summary: ModelUsageSummary
+  calls: ModelCallRecord[]
+  summary_by_agent_role: Record<string, ModelUsageSummary>
+  /** `null` until the backend reports it (then it is computed from runs instead). */
+  execution: ExecutionTelemetrySummary | null
+}
