@@ -82,6 +82,9 @@ class MaintenanceReportResponse(BaseModel):
     session_id: str
     baseline_snapshot_id: str
     rescan_inspection_id: str
+    # Frozen copy of the rescan, set by the server. The repaired code version is
+    # validated against and bound to exactly this evidence.
+    rescan_snapshot_id: str | None = None
     code_version_id: str
     status: MaintenanceReportStatus
     created_at: datetime

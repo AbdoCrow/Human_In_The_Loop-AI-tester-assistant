@@ -7,7 +7,7 @@ from datetime import datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
-
+from backend.app.schemas.inspection import InspectionResponse
 
 ArtifactType = Literal["test_plan", "playwright_code"]
 ApprovalStatus = Literal["pending_review", "approved", "rejected"]
@@ -58,10 +58,38 @@ class CodeArtifactPayload(BaseModel):
     element_bindings: dict[str, str] = Field(default_factory=dict)
     change_summary: str | None = None
 
+class InspectionSnapshot(BaseModel):
+    """Frozen, immutable copy of an inspection cited as evidence by a version."""
+
+    snapshot_id: str
+    session_id: str
+    source_inspection_id: str
+    url: str
+    created_at: datetime
+    content_sha256: str
+    inspection: InspectionResponse
+
+class SuiteSummary(BaseModel):
+    """A test suite: the plan and code lineage for one testing goal on one page.
+
+    Version numbers, parents, diffs and restores never cross suite boundaries.
+    """
+
+    suite_id: str
+    session_id: str
+    name: str
+    testing_goal: str | None = None
+    url: str | None = None
+    created_at: datetime
+    latest_plan_version: int | None = None
+    latest_code_version: int | None = None
+    version_count: int = 0
+
 
 class ArtifactVersionSummary(BaseModel):
     version_id: str
     session_id: str
+    suite_id: str
     inspection_id: str
     snapshot_id: str | None = None
     artifact_type: ArtifactType
