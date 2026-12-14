@@ -34,6 +34,20 @@ INTERACTIVE_SELECTOR = ", ".join(
     ]
 )
 
+# Attributes retained in each element fingerprint, ordered by maintenance usefulness.
+FINGERPRINT_ATTRIBUTES = (
+    "id",
+    "name",
+    "data-testid",
+    "data-test",
+    "data-qa",
+    "type",
+    "placeholder",
+    "aria-label",
+    "href",
+    "title",
+)
+
 
 @dataclass
 class DiscoveredElement:
@@ -57,7 +71,7 @@ def validate_url(url: str) -> str:
 
 
 async def generate_reusable_locator(locator: Locator) -> str | None:
-  
+
     return await locator.evaluate(
         """element => {
             const tag = element.localName;
@@ -96,6 +110,113 @@ async def generate_reusable_locator(locator: Locator) -> str | None:
             return null;
         }"""
     )
+
+
+async def capture_dom_fingerprint(locator: Locator) -> dict[str, object]:
+    """Read a stable, maintenance-oriented DOM fingerprint for one element.
+
+    Returns tag, normalized visible text, the tracked attributes, css classes,
+    an ancestor descriptor path (up to 5 levels), and the same-tag sibling index.
+    The accessible name is attached separately in `discover_elements`, since it
+    is already derived from the ARIA snapshot there.
+    """
+    tracked = list(FINGERPRINT_ATTRIBUTES)
+    return await locator.evaluate(
+        """(element, tracked) => {
+            const attributes = {};
+            for (const name of tracked) {
+                const value = element.getAttribute(name);
+                if (value !== null) attributes[name] = value;
+            }
+
+            const classes = (element.getAttribute('class') || '')
+                .split(/\\s+/).filter(Boolean);
+
+            const rawText = (element.innerText || element.textContent || '')
+                .replace(/\\s+/g, ' ').trim();
+
+            const ancestors = [];
+            let node = element.parentElement;
+            while (node && ancestors.length < 5) {
+                let descriptor = node.localName;
+                const nodeId = node.getAttribute('id');
+                if (nodeId) descriptor += '#' + nodeId;
+                const nodeRole = node.getAttribute('role');
+                if (nodeRole) descriptor += '[role=' + nodeRole + ']';
+                const firstClass = (node.getAttribute('class') || '')
+                    .split(/\\s+/).filter(Boolean)[0];
+                if (firstClass) descriptor += '.' + firstClass;
+                ancestors.push(descriptor);
+                node = node.parentElement;
+            }
+
+            let siblingIndex = 0;
+            if (element.parentElement) {
+                const sameTag = Array.from(element.parentElement.children)
+                    .filter(child => child.localName === element.localName);
+                siblingIndex = sameTag.indexOf(element);
+            }
+
+            return {
+                tag: element.localName,
+                text: rawText.slice(0, 160),
+                attributes,
+                classes,
+                ancestor_path: ancestors,
+                sibling_index: siblingIndex,
+            };
+        }""",
+        tracked,
+    )
+
+
+def build_candidate_locators(
+    fingerprint: dict[str, object],
+    *,
+    role: str | None,
+    accessible_name: str | None,
+    reusable_locator: str | None,
+) -> list[dict[str, object]]:
+    """Rank locator strategies by Playwright best practice for later re-grounding.
+
+    Order: data-testid, role+name, label, placeholder, id, name, reusable css.
+    Each entry mirrors the `locator_strategy` shape consumed by the locator registry.
+    """
+    attributes = fingerprint.get("attributes") if isinstance(fingerprint, dict) else None
+    attributes = attributes if isinstance(attributes, dict) else {}
+    candidates: list[dict[str, object]] = []
+
+    for testid_attr in ("data-testid", "data-test", "data-qa"):
+        value = attributes.get(testid_attr)
+        if value:
+            candidates.append({"kind": "testid", "value": value})
+            break
+
+    if role and accessible_name:
+        candidates.append({"kind": "role", "role": role, "name": accessible_name, "exact": True})
+
+    if accessible_name:
+        candidates.append({"kind": "label", "value": accessible_name})
+
+    placeholder = attributes.get("placeholder")
+    if placeholder:
+        candidates.append({"kind": "placeholder", "value": placeholder})
+
+    element_id = attributes.get("id")
+    if element_id:
+        candidates.append({"kind": "css", "selector": f"#{element_id}"})
+
+    tag = fingerprint.get("tag") if isinstance(fingerprint, dict) else None
+    name_attr = attributes.get("name")
+    if name_attr and tag:
+        candidates.append({"kind": "css", "selector": f"{tag}[name={json.dumps(name_attr)}]"})
+
+    if reusable_locator and not reusable_locator.startswith("<Locator "):
+        css_candidate = {"kind": "css", "selector": reusable_locator}
+        if css_candidate not in candidates:
+            candidates.append(css_candidate)
+
+    return candidates
 
 
 async def discover_elements(
@@ -156,12 +277,27 @@ async def discover_elements(
         if locator_text not in element_ids:
             element_ids[locator_text] = f"E{len(element_ids) + 1}"
 
-        # TODO(Member 2): Enrich each element record for Phase 2 maintenance fingerprinting:
-        # - Add `fingerprint`: {tag, text, accessible_name, attributes (id, name, data-testid,
-        #   data-test, data-qa, type, placeholder, aria-label, href, title, classes),
-        #   ancestor_path (up to 5 ancestor descriptors), sibling_index}.
-        # - Add ranked `candidate_locators` ordered by Playwright best practice
-        #   (data-testid -> role+name -> label -> placeholder -> id -> name -> css).
+        # A full DOM fingerprint and ranked candidate locators let the Phase 2
+        # maintenance diff engine re-identify this element after the page changes.
+        try:
+            fingerprint = await capture_dom_fingerprint(locator)
+        except (PlaywrightError, RuntimeError):
+            fingerprint = {
+                "tag": None,
+                "text": "",
+                "attributes": {},
+                "classes": [],
+                "ancestor_path": [],
+                "sibling_index": 0,
+            }
+        fingerprint["accessible_name"] = accessible_name
+        candidate_locators = build_candidate_locators(
+            fingerprint,
+            role=role or None,
+            accessible_name=accessible_name,
+            reusable_locator=reusable_locator,
+        )
+
         record = {
             "element_id": element_ids[locator_text],
             "label": label,
@@ -170,6 +306,8 @@ async def discover_elements(
             "reusable_locator": reusable_locator,
             "locator_strategy": strategy,
             "match_count": match_count,
+            "fingerprint": fingerprint,
+            "candidate_locators": candidate_locators,
         }
         discovered_elements.append(DiscoveredElement(record, locator))
 
