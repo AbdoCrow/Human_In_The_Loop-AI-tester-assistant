@@ -12,6 +12,11 @@ async def get_usage(
     request: Request,
     inspection_id: str | None = None,
 ) -> UsageResponse:
+    """Model telemetry and browser execution telemetry, kept in strictly separate fields.
+
+    `summary`, `summary_by_agent_role` and `calls` come only from model calls;
+    `execution` comes only from isolated test runs. Neither is ever blended into the other.
+    """
     repository = request.app.state.repository
 
     if not repository.session_exists(session_id):
@@ -20,11 +25,9 @@ async def get_usage(
             detail="Session not found.",
         )
 
-    # TODO(Member 3): Extend usage reporting for Phase 2 visibility:
-    # - Include `agent_role` and `artifact_version_id` on model call records.
-    # - Return browser/test execution timing statistics in a strictly separate field
-    #   (never blended with model response time).
     return UsageResponse(
         summary=repository.get_usage_summary(session_id, inspection_id),
+        summary_by_agent_role=repository.get_usage_summary_by_agent_role(session_id, inspection_id),
         calls=repository.list_model_calls(session_id, inspection_id),
+        execution=repository.get_execution_telemetry(session_id, inspection_id),
     )

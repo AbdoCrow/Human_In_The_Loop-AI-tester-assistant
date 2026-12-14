@@ -41,22 +41,29 @@ class ModelUsageSummary(BaseModel):
     total_tokens: int | None
     tokens_estimated: bool
     average_response_time_ms: float | None
-    
+    # Mean total tokens per fresh call (reused answers excluded, like the latency average).
+    average_total_tokens: float | None = None
+
+
 class ExecutionTelemetrySummary(BaseModel):
     """Browser/test execution timing only. Never blended with model response time."""
 
     run_count: int = 0
     passed_run_count: int = 0
     failed_run_count: int = 0
+    error_run_count: int = 0
+    timeout_run_count: int = 0
     total_case_count: int = 0
     total_execution_duration_ms: float = 0.0
     average_execution_duration_ms: float | None = None
     max_execution_duration_ms: float | None = None
+
 
 class UsageResponse(BaseModel):
     """Per-call usage plus the summary the tester sees for a session or page."""
 
     summary: ModelUsageSummary
     calls: list[ModelCallRecord]
+    # Same rules as `summary`, grouped by agent role; Phase 1 calls appear as "unassigned".
     summary_by_agent_role: dict[str, ModelUsageSummary] = Field(default_factory=dict)
     execution: ExecutionTelemetrySummary = Field(default_factory=ExecutionTelemetrySummary)

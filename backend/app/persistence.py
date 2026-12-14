@@ -30,6 +30,7 @@ from backend.app.schemas.inspection import InspectionResponse
 from backend.app.schemas.sessions import Session
 from backend.app.schemas.model_usage import (
     AgentRole,
+    ExecutionTelemetrySummary,
     ModelCallRecord,
     ModelUsage,
     ModelUsageSummary,
@@ -300,6 +301,34 @@ def _usage_filter(session_id: str, inspection_id: str | None) -> tuple[str, list
         params.append(inspection_id)
 
     return condition, params
+
+
+# Shared aggregation for the overall and per-role model summaries. Reused (cached)
+# answers are counted but excluded from token totals and latency/token averages.
+_USAGE_SUMMARY_COLUMNS = """
+    COUNT(*),
+    COALESCE(SUM(reused), 0),
+    SUM(CASE WHEN reused = 0 THEN total_tokens END),
+    COALESCE(MAX(CASE WHEN reused = 0 THEN tokens_estimated END), 0),
+    AVG(CASE WHEN reused = 0 THEN response_time_ms END),
+    AVG(CASE WHEN reused = 0 THEN total_tokens END)
+"""
+
+UNASSIGNED_AGENT_ROLE = "unassigned"
+
+
+def _usage_summary_from_row(row: tuple) -> ModelUsageSummary:
+    call_count, reused_count, total_tokens, estimated, average_time, average_tokens = row
+    return ModelUsageSummary(
+        call_count=call_count,
+        fresh_call_count=call_count - reused_count,
+        reused_call_count=reused_count,
+        total_tokens=total_tokens,
+        tokens_estimated=bool(estimated),
+        average_response_time_ms=average_time,
+        average_total_tokens=average_tokens,
+    )
+
 
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
@@ -774,26 +803,76 @@ class SessionRepository:
 
         with self._transaction() as connection:
             row = connection.execute(
+                f"SELECT {_USAGE_SUMMARY_COLUMNS} FROM model_calls WHERE {condition}",
+                params,
+            ).fetchone()
+
+        return _usage_summary_from_row(row)
+
+    def get_usage_summary_by_agent_role(
+        self,
+        session_id: str,
+        inspection_id: str | None = None,
+    ) -> dict[str, ModelUsageSummary]:
+        """Model usage per agent role; calls recorded before Phase 2 are "unassigned"."""
+        condition, params = _usage_filter(session_id, inspection_id)
+
+        with self._transaction() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT COALESCE(agent_role, '{UNASSIGNED_AGENT_ROLE}') AS role, {_USAGE_SUMMARY_COLUMNS}
+                FROM model_calls WHERE {condition}
+                GROUP BY role ORDER BY role
+                """,
+                params,
+            ).fetchall()
+
+        return {row[0]: _usage_summary_from_row(row[1:]) for row in rows}
+
+    def get_execution_telemetry(
+        self,
+        session_id: str,
+        inspection_id: str | None = None,
+    ) -> ExecutionTelemetrySummary:
+        """Browser/test execution timing only, read from execution_runs (never model_calls).
+
+        With `inspection_id`, only runs of code versions built on that inspection count.
+        """
+        condition = "runs.session_id = ?"
+        params: list[str] = [session_id]
+        if inspection_id is not None:
+            condition += " AND versions.inspection_id = ?"
+            params.append(inspection_id)
+
+        with self._transaction() as connection:
+            row = connection.execute(
                 f"""
                 SELECT COUNT(*),
-                       COALESCE(SUM(reused), 0),
-                       SUM(CASE WHEN reused = 0 THEN total_tokens END),
-                       COALESCE(MAX(CASE WHEN reused = 0 THEN tokens_estimated END), 0),
-                       AVG(CASE WHEN reused = 0 THEN response_time_ms END)
-                FROM model_calls WHERE {condition}
+                       COALESCE(SUM(runs.status = 'passed'), 0),
+                       COALESCE(SUM(runs.status = 'failed'), 0),
+                       COALESCE(SUM(runs.status = 'error'), 0),
+                       COALESCE(SUM(runs.status = 'timeout'), 0),
+                       COALESCE(SUM(runs.total_count), 0),
+                       COALESCE(SUM(runs.execution_duration_ms), 0),
+                       AVG(runs.execution_duration_ms),
+                       MAX(runs.execution_duration_ms)
+                FROM execution_runs AS runs
+                JOIN artifact_versions AS versions ON versions.version_id = runs.code_version_id
+                WHERE {condition}
                 """,
                 params,
             ).fetchone()
 
-        call_count, reused_count, total_tokens, estimated, average_time = row
-
-        return ModelUsageSummary(
-            call_count=call_count,
-            fresh_call_count=call_count - reused_count,
-            reused_call_count=reused_count,
-            total_tokens=total_tokens,
-            tokens_estimated=bool(estimated),
-            average_response_time_ms=average_time,
+        return ExecutionTelemetrySummary(
+            run_count=row[0],
+            passed_run_count=row[1],
+            failed_run_count=row[2],
+            error_run_count=row[3],
+            timeout_run_count=row[4],
+            total_case_count=row[5],
+            total_execution_duration_ms=row[6],
+            average_execution_duration_ms=row[7],
+            max_execution_duration_ms=row[8],
         )
 
 
