@@ -20,10 +20,11 @@ SENSITIVE_VARS = ("OLLAMA_URL", "DATABASE_PATH", "OPENAI_API_KEY", "MY_SECRET", 
 
 class SanitizedEnvTests(unittest.TestCase):
     def test_strips_secrets_and_sets_sandbox_controls(self):
+        report_path = Path(tempfile.gettempdir()) / "report.json"
         for key in SENSITIVE_VARS:
             os.environ[key] = "sensitive"
         try:
-            env = build_sanitized_env("http://127.0.0.1:8080", Path("/tmp/report.json"))
+            env = build_sanitized_env("http://127.0.0.1:8080", report_path)
         finally:
             for key in SENSITIVE_VARS:
                 os.environ.pop(key, None)
@@ -31,7 +32,8 @@ class SanitizedEnvTests(unittest.TestCase):
         for key in SENSITIVE_VARS:
             self.assertNotIn(key, env)
         self.assertEqual(env["WTA_ALLOWED_ORIGIN"], "http://127.0.0.1:8080")
-        self.assertEqual(env["WTA_REPORT_PATH"], "/tmp/report.json")
+        # str(Path) is platform-native (backslashes on Windows), so compare against it.
+        self.assertEqual(env["WTA_REPORT_PATH"], str(report_path))
 
     def test_keeps_only_allowlisted_runtime_variables(self):
         env = build_sanitized_env("http://localhost:9000", Path("/tmp/r.json"))
