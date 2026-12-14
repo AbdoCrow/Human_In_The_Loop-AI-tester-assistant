@@ -44,9 +44,23 @@ export interface CodeArtifactPayload {
   change_summary: string | null
 }
 
+/** One testing goal on one page; version numbers never cross suites. */
+export interface SuiteSummary {
+  suite_id: string
+  session_id: string
+  name: string
+  testing_goal: string | null
+  url: string | null
+  created_at: string
+  latest_plan_version: number | null
+  latest_code_version: number | null
+  version_count: number
+}
+
 export interface ArtifactVersionSummary {
   version_id: string
   session_id: string
+  suite_id: string
   inspection_id: string
   snapshot_id: string | null
   artifact_type: ArtifactType
@@ -175,7 +189,6 @@ export interface CodeEditPayload {
 }
 
 // ─── Model & execution telemetry (`GET /sessions/{id}/usage`) ────────────────
-// Optional fields arrive once the `storage-phase2` branch is merged.
 
 export interface ModelCallRecord {
   call_id: number
@@ -225,6 +238,6 @@ export interface UsageResponse {
   summary: ModelUsageSummary
   calls: ModelCallRecord[]
   summary_by_agent_role: Record<string, ModelUsageSummary>
-  /** `null` until the backend reports it (then it is computed from runs instead). */
+  /** `null` if the backend omits it (then it is computed from runs instead). */
   execution: ExecutionTelemetrySummary | null
 }

@@ -48,7 +48,7 @@ const artifactLabels: Record<ArtifactType, string> = {
   playwright_code: 'Playwright code',
 }
 
-/** Used until the backend reports `execution` itself (after the storage-phase2 merge). */
+/** Fallback when the usage response has no `execution` summary. */
 function summarizeRuns(runs: ExecutionRunSummary[]): ExecutionTelemetrySummary {
   const durations = runs.map((run) => run.execution_duration_ms)
   const total = durations.reduce((sum, value) => sum + value, 0)
@@ -98,7 +98,7 @@ function VersionHistory({ sessionId }: { sessionId: string }) {
 
   const versions = useAsyncData(
     `history-versions:${sessionId}:${artifactType}:${revision}`,
-    (signal) => listArtifactVersions(sessionId, artifactType, signal),
+    (signal) => listArtifactVersions(sessionId, artifactType, null, signal),
   )
   const list = versions.data ?? []
   const latest = list[list.length - 1] ?? null
@@ -108,7 +108,7 @@ function VersionHistory({ sessionId }: { sessionId: string }) {
 
   const diff = useAsyncData(
     canCompare ? `history-diff:${sessionId}:${artifactType}:${from}:${to}:${revision}` : null,
-    (signal) => diffArtifactVersions(sessionId, artifactType, from!, to!, signal),
+    (signal) => diffArtifactVersions(sessionId, artifactType, from!, to!, latest?.suite_id, signal),
   )
 
   function versionNumberOf(versionId: string | null): number | null {
@@ -119,7 +119,7 @@ function VersionHistory({ sessionId }: { sessionId: string }) {
     setIsRestoring(true)
     setMessage(null)
     try {
-      const restored = await restoreArtifactVersion(sessionId, artifactType, versionNumber)
+      const restored = await restoreArtifactVersion(sessionId, artifactType, versionNumber, latest?.suite_id)
       setFromVersion(null)
       setToVersion(null)
       setRevision((value) => value + 1)

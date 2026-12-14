@@ -8,12 +8,9 @@
  * (timeouts, abort signals, error messages) and validates the response shape
  * with the readers in `validation/phase2Responses.ts` before handing it to the UI.
  *
- * MOCK MODE (temporary)
- * The real Phase 2 routes live on the unmerged `storage-phase2` branch; on this
- * branch they still return 501. Until it is merged, each function first checks
- * `USE_PHASE2_MOCKS` and answers from `src/mocks/phase2Mocks.ts`.
- * - Call the real backend: set `VITE_PHASE2_MOCKS=false` in `frontend/.env.local`.
- * - After the merge: delete `src/mocks/` and every block marked `MOCK(Phase 2)`.
+ * Version numbers belong to a test suite (one testing goal on one page). Calls
+ * that address a version by number take an optional `suiteId`; without one they
+ * use the session's newest suite, i.e. the goal the tester approved last.
  */
 
 import type {
@@ -25,6 +22,7 @@ import type {
   ExecutionRunDetail,
   ExecutionRunSummary,
   MaintenanceReportResponse,
+  SuiteSummary,
   UsageResponse,
 } from '../phase2Types'
 import { invalid } from '../validation/guards'
@@ -36,22 +34,52 @@ import {
   readExecutionRunDetail,
   readExecutionRunSummary,
   readMaintenanceReport,
+  readSuiteSummary,
   readUsageResponse,
 } from '../validation/phase2Responses'
 import { ApiError, requestJson, sessionPath } from './client'
-// ─── MOCK(Phase 2): remove this import once `storage-phase2` is merged ───
-import * as phase2Mocks from '../mocks/phase2Mocks'
-
-// ─── MOCK(Phase 2): remove this flag once `storage-phase2` is merged ───
-/** Mocks are on unless `VITE_PHASE2_MOCKS` is explicitly `"false"`. */
-export const USE_PHASE2_MOCKS: boolean =
-  String(import.meta.env.VITE_PHASE2_MOCKS ?? 'true').trim().toLowerCase() !== 'false'
 
 /** LLM-backed calls (code generation / revision) can take a while. */
 const codeGenerationTimeoutMs = 200_000
 /** Isolated Playwright runs and rescans launch real browsers. */
 const executionTimeoutMs = 300_000
 const rescanTimeoutMs = 120_000
+
+// ─── Test suites ─────────────────────────────────────────────────────────────
+
+/** Test suites of the session, oldest first. */
+export async function listTestSuites(
+  sessionId: string,
+  signal?: AbortSignal,
+): Promise<SuiteSummary[]> {
+  const response = await requestJson(sessionPath(sessionId, '/suites'), { signal })
+  if (!Array.isArray(response)) invalid('test suite list')
+  return response.map((item) => expectSession(readSuiteSummary(item), sessionId))
+}
+
+/**
+ * `?suite_id=…` for the given suite, or for the newest one when none is given.
+ * Empty while the session has no suites (the backend then returns no versions).
+ */
+async function suiteQuery(
+  sessionId: string,
+  suiteId: string | null | undefined,
+  signal?: AbortSignal,
+): Promise<URLSearchParams> {
+  const query = new URLSearchParams()
+  let resolved = suiteId
+  if (!resolved) {
+    const suites = await listTestSuites(sessionId, signal)
+    resolved = suites[suites.length - 1]?.suite_id
+  }
+  if (resolved) query.set('suite_id', resolved)
+  return query
+}
+
+function withQuery(path: string, query: URLSearchParams): string {
+  const text = query.toString()
+  return text ? `${path}?${text}` : path
+}
 
 // ─── Code generation & review ────────────────────────────────────────────────
 
@@ -60,9 +88,6 @@ export async function generateCode(
   planVersionId: string,
   signal?: AbortSignal,
 ): Promise<ArtifactVersionDetail> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.generateCode(sessionId, planVersionId)
-
   const response = await requestJson(sessionPath(sessionId, '/code/generate'), {
     method: 'POST',
     body: { plan_version_id: planVersionId },
@@ -81,11 +106,6 @@ export async function reviseCode(
   executionRunId?: string,
   signal?: AbortSignal,
 ): Promise<ArtifactVersionDetail> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) {
-    return phase2Mocks.reviseCode(sessionId, codeVersionId, feedback, executionRunId)
-  }
-
   const response = await requestJson(sessionPath(sessionId, '/code/revise'), {
     method: 'POST',
     body: {
@@ -105,13 +125,15 @@ export async function approveCodeVersion(
   sessionId: string,
   versionNumber: number,
   decision: 'approve' | 'reject',
+  suiteId?: string | null,
   signal?: AbortSignal,
 ): Promise<ArtifactVersionDetail> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.approveCodeVersion(sessionId, versionNumber, decision)
-
+  const query = await suiteQuery(sessionId, suiteId, signal)
   const response = await requestJson(
-    sessionPath(sessionId, `/code/versions/${encodeURIComponent(versionNumber)}/approve`),
+    withQuery(
+      sessionPath(sessionId, `/code/versions/${encodeURIComponent(versionNumber)}/approve`),
+      query,
+    ),
     { method: 'POST', body: { decision }, signal },
   )
   const version = expectSession(readArtifactVersionDetail(response), sessionId)
@@ -125,13 +147,15 @@ export async function editCodeVersion(
   sessionId: string,
   versionNumber: number,
   edit: CodeEditPayload,
+  suiteId?: string | null,
   signal?: AbortSignal,
 ): Promise<ArtifactVersionDetail> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.editCodeVersion(sessionId, versionNumber, edit)
-
+  const query = await suiteQuery(sessionId, suiteId, signal)
   const response = await requestJson(
-    sessionPath(sessionId, `/code/versions/${encodeURIComponent(versionNumber)}/edit`),
+    withQuery(
+      sessionPath(sessionId, `/code/versions/${encodeURIComponent(versionNumber)}/edit`),
+      query,
+    ),
     {
       method: 'POST',
       body: {
@@ -155,9 +179,6 @@ export async function runApprovedTests(
   testIds?: string[],
   signal?: AbortSignal,
 ): Promise<ExecutionRunDetail> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.runApprovedTests(sessionId, codeVersionId, testIds)
-
   const response = await requestJson(sessionPath(sessionId, '/executions'), {
     method: 'POST',
     body: { code_version_id: codeVersionId, test_ids: testIds?.length ? testIds : null },
@@ -175,9 +196,6 @@ export async function listExecutionRuns(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<ExecutionRunSummary[]> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.listExecutionRuns(sessionId)
-
   const response = await requestJson(sessionPath(sessionId, '/executions'), { signal })
   if (!Array.isArray(response)) invalid('execution run list')
   return response.map((item) => expectSession(readExecutionRunSummary(item), sessionId))
@@ -188,9 +206,6 @@ export async function getExecutionRun(
   runId: string,
   signal?: AbortSignal,
 ): Promise<ExecutionRunDetail> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.getExecutionRun(sessionId, runId)
-
   const response = await requestJson(
     sessionPath(sessionId, `/executions/${encodeURIComponent(runId)}`),
     { signal },
@@ -208,9 +223,6 @@ export async function rescanForMaintenance(
   url?: string,
   signal?: AbortSignal,
 ): Promise<MaintenanceReportResponse> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.rescanForMaintenance(sessionId, codeVersionId, url)
-
   const response = await requestJson(sessionPath(sessionId, '/maintenance/rescan'), {
     method: 'POST',
     body: { code_version_id: codeVersionId, url: url?.trim() || null },
@@ -230,9 +242,6 @@ export async function clarifyMaintenanceReport(
   }>,
   signal?: AbortSignal,
 ): Promise<MaintenanceReportResponse> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.clarifyMaintenanceReport(sessionId, reportId, selections)
-
   const response = await requestJson(
     sessionPath(sessionId, `/maintenance/${encodeURIComponent(reportId)}/clarify`),
     {
@@ -259,9 +268,6 @@ export async function decideMaintenanceRepair(
   decision: 'approve_repair' | 'reject_repair',
   signal?: AbortSignal,
 ): Promise<MaintenanceReportResponse> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.decideMaintenanceRepair(sessionId, reportId, decision)
-
   const response = await requestJson(
     sessionPath(sessionId, `/maintenance/${encodeURIComponent(reportId)}/decision`),
     { method: 'POST', body: { decision }, signal },
@@ -276,38 +282,42 @@ export async function decideMaintenanceRepair(
 export async function listArtifactVersions(
   sessionId: string,
   artifactType: ArtifactType,
+  suiteId?: string | null,
   signal?: AbortSignal,
 ): Promise<ArtifactVersionSummary[]> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) return phase2Mocks.listArtifactVersions(sessionId, artifactType)
-
+  const query = await suiteQuery(sessionId, suiteId, signal)
   const response = await requestJson(
-    sessionPath(sessionId, `/artifacts/${encodeURIComponent(artifactType)}/versions`),
+    withQuery(
+      sessionPath(sessionId, `/artifacts/${encodeURIComponent(artifactType)}/versions`),
+      query,
+    ),
     { signal },
   )
   if (!Array.isArray(response)) invalid('version list')
-  return response.map((item) => {
+  const versions = response.map((item) => {
     const version = expectSession(readArtifactVersionSummary(item), sessionId)
     if (version.artifact_type !== artifactType) invalid('version list')
     return version
   })
+  // The API lists newest first; the pages expect oldest first.
+  return versions.sort((a, b) => a.version_number - b.version_number)
 }
 
 export async function getArtifactVersion(
   sessionId: string,
   artifactType: ArtifactType,
   versionNumber: number,
+  suiteId?: string | null,
   signal?: AbortSignal,
 ): Promise<ArtifactVersionDetail> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) {
-    return phase2Mocks.getArtifactVersion(sessionId, artifactType, versionNumber)
-  }
-
+  const query = await suiteQuery(sessionId, suiteId, signal)
   const response = await requestJson(
-    sessionPath(
-      sessionId,
-      `/artifacts/${encodeURIComponent(artifactType)}/versions/${encodeURIComponent(versionNumber)}`,
+    withQuery(
+      sessionPath(
+        sessionId,
+        `/artifacts/${encodeURIComponent(artifactType)}/versions/${encodeURIComponent(versionNumber)}`,
+      ),
+      query,
     ),
     { signal },
   )
@@ -323,21 +333,16 @@ export async function diffArtifactVersions(
   artifactType: ArtifactType,
   fromVersion: number,
   toVersion: number,
+  suiteId?: string | null,
   signal?: AbortSignal,
 ): Promise<ArtifactDiffResponse> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) {
-    return phase2Mocks.diffArtifactVersions(sessionId, artifactType, fromVersion, toVersion)
-  }
-
-  const query = new URLSearchParams({
-    from_version: String(fromVersion),
-    to_version: String(toVersion),
-    // Every line, so the side-by-side view can show whole files.
-    full: 'true',
-  })
+  const query = await suiteQuery(sessionId, suiteId, signal)
+  query.set('from_version', String(fromVersion))
+  query.set('to_version', String(toVersion))
+  // Every line, so the side-by-side view can show whole files.
+  query.set('full', 'true')
   const response = await requestJson(
-    sessionPath(sessionId, `/artifacts/${encodeURIComponent(artifactType)}/diff?${query}`),
+    withQuery(sessionPath(sessionId, `/artifacts/${encodeURIComponent(artifactType)}/diff`), query),
     { signal },
   )
   const diff = readArtifactDiff(response)
@@ -352,17 +357,17 @@ export async function restoreArtifactVersion(
   sessionId: string,
   artifactType: ArtifactType,
   versionNumber: number,
+  suiteId?: string | null,
   signal?: AbortSignal,
 ): Promise<ArtifactVersionDetail> {
-  // ─── MOCK(Phase 2) ───
-  if (USE_PHASE2_MOCKS) {
-    return phase2Mocks.restoreArtifactVersion(sessionId, artifactType, versionNumber)
-  }
-
+  const query = await suiteQuery(sessionId, suiteId, signal)
   const response = await requestJson(
-    sessionPath(
-      sessionId,
-      `/artifacts/${encodeURIComponent(artifactType)}/versions/${encodeURIComponent(versionNumber)}/restore`,
+    withQuery(
+      sessionPath(
+        sessionId,
+        `/artifacts/${encodeURIComponent(artifactType)}/versions/${encodeURIComponent(versionNumber)}/restore`,
+      ),
+      query,
     ),
     { method: 'POST', signal },
   )
@@ -373,11 +378,7 @@ export async function restoreArtifactVersion(
 
 // ─── Telemetry ───────────────────────────────────────────────────────────────
 
-/**
- * Model usage for the session (or one inspected page). This endpoint already
- * exists on this branch, so it is never mocked. Its `execution` field only
- * arrives after the `storage-phase2` merge; until then it is `null`.
- */
+/** Model usage and execution timing for the session (or one inspected page). */
 export async function getUsage(
   sessionId: string,
   inspectionId?: string | null,

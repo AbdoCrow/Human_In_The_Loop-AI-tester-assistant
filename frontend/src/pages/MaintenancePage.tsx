@@ -104,7 +104,7 @@ export default function MaintenancePage({ sessionId, onNavigate }: MaintenancePa
 
   const versions = useAsyncData(
     sessionId ? `maintain-versions:${sessionId}:${report?.applied_code_version_id ?? ''}` : null,
-    (signal) => listArtifactVersions(sessionId!, 'playwright_code', signal),
+    (signal) => listArtifactVersions(sessionId!, 'playwright_code', null, signal),
   )
   const approved = (versions.data ?? []).filter((item) => item.approval_status === 'approved')
   const latestApproved = approved[approved.length - 1] ?? null

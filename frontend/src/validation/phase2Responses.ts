@@ -23,6 +23,7 @@ import type {
   MaintenanceReportResponse,
   ModelCallRecord,
   ModelUsageSummary,
+  SuiteSummary,
   UsageResponse,
   ValidationReport,
 } from '../phase2Types'
@@ -134,6 +135,21 @@ export function readCodeArtifact(value: unknown): CodeArtifactPayload {
   }
 }
 
+export function readSuiteSummary(value: unknown): SuiteSummary {
+  if (!isRecord(value)) invalid('test suite')
+  return {
+    suite_id: readId(value.suite_id, 'suite ID'),
+    session_id: readId(value.session_id, 'suite session ID'),
+    name: readText(value.name, 'suite name'),
+    testing_goal: readOptionalText(value.testing_goal, 'suite testing goal'),
+    url: readOptionalText(value.url, 'suite URL'),
+    created_at: readId(value.created_at, 'suite creation time'),
+    latest_plan_version: readOptionalCount(value.latest_plan_version, 'latest plan version'),
+    latest_code_version: readOptionalCount(value.latest_code_version, 'latest code version'),
+    version_count: readCount(value.version_count, 'suite version count'),
+  }
+}
+
 export function readArtifactVersionSummary(value: unknown): ArtifactVersionSummary {
   if (!isRecord(value)) invalid('artifact version')
   const versionNumber = readCount(value.version_number, 'version number')
@@ -142,6 +158,7 @@ export function readArtifactVersionSummary(value: unknown): ArtifactVersionSumma
   return {
     version_id: readId(value.version_id, 'version ID'),
     session_id: readId(value.session_id, 'version session ID'),
+    suite_id: readId(value.suite_id, 'version suite ID'),
     inspection_id: readId(value.inspection_id, 'version inspection ID'),
     snapshot_id: readOptionalText(value.snapshot_id, 'snapshot ID'),
     artifact_type: readEnum(value.artifact_type, ARTIFACT_TYPES, 'artifact type'),

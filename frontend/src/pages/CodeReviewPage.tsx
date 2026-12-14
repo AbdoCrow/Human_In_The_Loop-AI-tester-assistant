@@ -60,15 +60,16 @@ export default function CodeReviewPage({ sessionId, onNavigate }: CodeReviewPage
 
   const versions = useAsyncData(
     sessionId ? `code-versions:${sessionId}:${revision}` : null,
-    (signal) => listArtifactVersions(sessionId!, 'playwright_code', signal),
+    (signal) => listArtifactVersions(sessionId!, 'playwright_code', null, signal),
   )
   const versionList = versions.data ?? []
   const latest = versionList[versionList.length - 1] ?? null
   const currentNumber = selectedNumber ?? latest?.version_number ?? null
+  const suiteId = latest?.suite_id ?? null
 
   const detail = useAsyncData(
     sessionId && currentNumber ? `code-version:${sessionId}:${currentNumber}:${revision}` : null,
-    (signal) => getArtifactVersion(sessionId!, 'playwright_code', currentNumber!, signal),
+    (signal) => getArtifactVersion(sessionId!, 'playwright_code', currentNumber!, suiteId, signal),
   )
   const version = detail.data?.version_number === currentNumber ? detail.data : null
   const code = version ? readCode(version) : null
@@ -78,7 +79,9 @@ export default function CodeReviewPage({ sessionId, onNavigate }: CodeReviewPage
       ? `code-diff:${sessionId}:${currentNumber}:${revision}`
       : null,
     (signal) =>
-      diffArtifactVersions(sessionId!, 'playwright_code', currentNumber! - 1, currentNumber!, signal),
+      diffArtifactVersions(
+        sessionId!, 'playwright_code', currentNumber! - 1, currentNumber!, suiteId, signal,
+      ),
   )
 
   async function perform(action: () => Promise<string | void>) {
@@ -126,14 +129,14 @@ export default function CodeReviewPage({ sessionId, onNavigate }: CodeReviewPage
       page_object_code: editDraft.pom,
       test_spec_code: editDraft.spec,
       element_bindings: code.element_bindings,
-    })
+    }, version.suite_id)
     showVersion(edited)
     return `Saved your edit as v${edited.version_number}. It needs a new approval.`
   })
 
   const handleDecision = (decision: 'approve' | 'reject') => perform(async () => {
     if (!version) return
-    const decided = await approveCodeVersion(sessionId!, version.version_number, decision)
+    const decided = await approveCodeVersion(sessionId!, version.version_number, decision, version.suite_id)
     showVersion(decided)
     return decision === 'approve'
       ? `v${decided.version_number} is approved for execution.`

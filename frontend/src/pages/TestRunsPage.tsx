@@ -105,7 +105,7 @@ export default function TestRunsPage({ sessionId, onNavigate }: TestRunsPageProp
 
   const versions = useAsyncData(
     sessionId ? `run-versions:${sessionId}:${revision}` : null,
-    (signal) => listArtifactVersions(sessionId!, 'playwright_code', signal),
+    (signal) => listArtifactVersions(sessionId!, 'playwright_code', null, signal),
   )
   const approved = (versions.data ?? []).filter((item) => item.approval_status === 'approved')
   const latestApproved = approved[approved.length - 1] ?? null
