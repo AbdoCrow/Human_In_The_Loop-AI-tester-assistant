@@ -1,5 +1,8 @@
 # Phase 1 architecture, storage, and tester scope
 
+> Phase 2 extends this design with versions, approval gates, execution and
+> maintenance: see [phase2-architecture.md](phase2-architecture.md).
+
 The prototype captures a page in visible Chromium and saves the observations and
 tester scope in SQLite. The proposed assistant uses that evidence to suggest a
 next step or ask for a specific missing detail. Dashed connections in the component
@@ -210,7 +213,8 @@ backend enforces both gates.
 - One backend process; if two requests change the same session at once, the last
   write wins.
 - Screenshots are stored inside the capture, so the file grows with each inspection.
-- Tables are created if missing, but there are no migrations yet.
+- Tables are created if missing. *(Phase 2 adds versioned startup migrations; see
+  [phase2-architecture.md](phase2-architecture.md#3-data-model-schema-v3).)*
 - No user accounts: anyone with a session ID can read that session.
 - Sessions are never deleted automatically.
 - The Phase 1 demo assumes one tester, one active Chromium tab, and a small
