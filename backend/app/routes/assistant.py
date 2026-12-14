@@ -44,9 +44,15 @@ def version_approved_plan(
     """Freeze evidence and save the approved cases as an immutable, approved test plan."""
     content = build_test_plan_content(workflow)
     snapshot = repository.freeze_snapshot(session_id, inspection_id)
-    head = repository.get_head_artifact_version(session_id, "test_plan")
+    # Same goal on the same page -> next plan version of that suite;
+    # a new goal starts its own suite with its own numbering and history.
+    suite = repository.get_or_create_test_suite(
+        session_id, url=content.get("url"), testing_goal=content.get("testing_goal"),
+    )
+    head = repository.get_head_artifact_version(session_id, "test_plan", suite.suite_id)
     version = repository.create_artifact_version(
         session_id,
+        suite_id=suite.suite_id,
         artifact_type="test_plan",
         inspection_id=inspection_id,
         snapshot_id=snapshot.snapshot_id,

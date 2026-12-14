@@ -69,9 +69,27 @@ class InspectionSnapshot(BaseModel):
     content_sha256: str
     inspection: InspectionResponse
 
+class SuiteSummary(BaseModel):
+    """A test suite: the plan and code lineage for one testing goal on one page.
+
+    Version numbers, parents, diffs and restores never cross suite boundaries.
+    """
+
+    suite_id: str
+    session_id: str
+    name: str
+    testing_goal: str | None = None
+    url: str | None = None
+    created_at: datetime
+    latest_plan_version: int | None = None
+    latest_code_version: int | None = None
+    version_count: int = 0
+
+
 class ArtifactVersionSummary(BaseModel):
     version_id: str
     session_id: str
+    suite_id: str
     inspection_id: str
     snapshot_id: str | None = None
     artifact_type: ArtifactType

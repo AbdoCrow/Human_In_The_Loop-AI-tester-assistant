@@ -41,6 +41,7 @@ CREATE TABLE model_calls (
 
 PHASE2_TABLES = {
     "inspection_snapshots",
+    "test_suites",
     "artifact_versions",
     "execution_runs",
     "execution_case_results",
@@ -88,6 +89,16 @@ class Phase2StorageSchemaTests(unittest.TestCase):
             """,
             (f"snap-{session_id}", session_id, NOW),
         )
+        self.add_suite(f"suite-{session_id}", session_id)
+
+    def add_suite(self, suite_id: str, session_id: str = "s1") -> None:
+        self.sql(
+            """
+            INSERT INTO test_suites (suite_id, session_id, suite_key, name, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (suite_id, session_id, suite_id, suite_id, NOW),
+        )
 
     def insert_version(
         self,
@@ -95,17 +106,19 @@ class Phase2StorageSchemaTests(unittest.TestCase):
         version_number: int = 1,
         status: str = "pending_review",
         session_id: str = "s1",
+        suite_id: str | None = None,
     ) -> None:
         self.sql(
             """
             INSERT INTO artifact_versions
-                (version_id, session_id, inspection_id, snapshot_id, artifact_type,
+                (version_id, session_id, suite_id, inspection_id, snapshot_id, artifact_type,
                  version_number, source_action, approval_status, created_at,
                  content, canonical_text, content_sha256)
-            VALUES (?, ?, 'i1', ?, 'playwright_code', ?, 'ai_generated', ?, ?,
+            VALUES (?, ?, ?, 'i1', ?, 'playwright_code', ?, 'ai_generated', ?, ?,
                     '{}', '', 'abc')
             """,
-            (version_id, session_id, f"snap-{session_id}", version_number, status, NOW),
+            (version_id, session_id, suite_id or f"suite-{session_id}",
+             f"snap-{session_id}", version_number, status, NOW),
         )
 
     # -- migration ----------------------------------------------------------
@@ -164,15 +177,27 @@ class Phase2StorageSchemaTests(unittest.TestCase):
         with self.assertRaises(sqlite3.IntegrityError):
             self.sql("UPDATE inspection_snapshots SET data = '{\"x\":1}' WHERE snapshot_id = 'snap-s1'")
 
-    def test_version_number_is_unique_per_session_and_type(self):
+    def test_version_number_is_unique_per_session_type_and_suite(self):
         self.open_repo()
         self.seed("s1")
         self.seed("s2")
         self.insert_version("v1", 1, session_id="s1")
         with self.assertRaises(sqlite3.IntegrityError):
             self.insert_version("v1-dup", 1, session_id="s1")
-        # Same number in another session is fine.
+        # Same number in another session, or another suite of the same session, is fine.
         self.insert_version("v1-other", 1, session_id="s2")
+        self.add_suite("suite-search", "s1")
+        self.insert_version("v1-search", 1, suite_id="suite-search")
+
+    def test_version_suite_cannot_change(self):
+        self.open_repo()
+        self.seed()
+        self.add_suite("suite-search", "s1")
+        self.insert_version("v1")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.sql("UPDATE artifact_versions SET suite_id = 'suite-search' WHERE version_id = 'v1'")
+        with self.assertRaises(sqlite3.IntegrityError):
+            self.sql("UPDATE test_suites SET suite_key = 'other' WHERE suite_id = 'suite-search'")
 
     def test_pending_version_can_be_approved_exactly_once(self):
         self.open_repo()

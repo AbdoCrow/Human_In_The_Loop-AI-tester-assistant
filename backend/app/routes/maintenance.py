@@ -362,6 +362,7 @@ async def decide_proposed_repair(
                 canonical_text=render_canonical_text("playwright_code", content),
                 validation=report.proposed_validation,
                 parent_version_id=base.version_id,
+                suite_id=base.suite_id,
                 # approval_status defaults to pending_review: rerun needs a second approval.
             )
             applied = report.model_copy(update={

@@ -241,12 +241,15 @@ def prepare_restored_artifact(
     """
     if head is not None and head.artifact_type != source.artifact_type:
         raise ValueError("Head and source versions must be the same artifact type.")
+    if head is not None and head.suite_id != source.suite_id:
+        raise ValueError("Head and source versions must belong to the same test suite.")
     if head is not None and head.version_id == source.version_id:
         raise ValueError(f"Version {source.version_number} is already the current version.")
 
     content = copy.deepcopy(source.content)
     return {
         "artifact_type": source.artifact_type,
+        "suite_id": source.suite_id,
         "inspection_id": source.inspection_id,
         # Same frozen evidence, so the copied validation report still applies.
         "snapshot_id": source.snapshot_id,

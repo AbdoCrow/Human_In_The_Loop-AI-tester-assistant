@@ -65,8 +65,9 @@ PHASE2_ROUTES = {
     ("GET", "/sessions/{session_id}/artifacts/{artifact_type}/diff"),
     ("POST", "/sessions/{session_id}/artifacts/{artifact_type}/versions/{version_number}/restore"),
     ("POST", "/sessions/{session_id}/artifacts/{artifact_type}/versions/{version_number}/approve"),
+    ("GET", "/sessions/{session_id}/suites"),
 }
-PHASE2_PREFIXES = ("/code", "/executions", "/maintenance", "/artifacts")
+PHASE2_PREFIXES = ("/code", "/executions", "/maintenance", "/artifacts", "/suites")
 
 
 def iter_endpoints(routes):
@@ -148,11 +149,16 @@ class Phase2IntegrationTests(unittest.TestCase):
 
     def session_with_approved_plan(self):
         sid = self.ok(self.post("/sessions"), 201)["session_id"]
+        inspection, plan_version_id = self.approve_goal(sid, "The login form starts empty.")
+        return sid, inspection, plan_version_id
+
+    def approve_goal(self, sid, goal):
+        """Inspect the v1 page, scope a goal, design and approve its cases."""
         inspection = self.ok(self.post("/inspections", {"session_id": sid, "url": V1_URL}), 201)
         self.ok(self.post(f"/sessions/{sid}/scope", {
             "inspection_id": inspection["inspection_id"],
             "selected_element_ids": ["E1", "E2"],
-            "testing_goal": "The login form starts empty.",
+            "testing_goal": goal,
         }))
         designed = self.ok(self.post(f"/sessions/{sid}/assistant", {"action": "design"}))
         self.assertEqual(designed["status"], "TEST_CASES_READY")
@@ -162,7 +168,7 @@ class Phase2IntegrationTests(unittest.TestCase):
             "revision": workflow["revision"],
             "approved_cases": workflow["cases"],
         }))
-        return sid, inspection, approved["plan_version_id"]
+        return inspection, approved["plan_version_id"]
 
     # -- the full demonstration flow ----------------------------------------
 
@@ -235,6 +241,39 @@ class Phase2IntegrationTests(unittest.TestCase):
         self.assertEqual([c["artifact_version_id"] for c in coder], [v1["version_id"]])
         self.assertEqual(usage["execution"]["run_count"], len(self.worker.calls))
         self.assertEqual(usage["summary"]["average_response_time_ms"], (4200 + 7000) / 2)
+
+    def test_two_goals_on_one_page_keep_separate_lineages(self):
+        sid, _, login_plan = self.session_with_approved_plan()
+        _, search_plan = self.approve_goal(sid, "Search returns matching products.")
+        _, login_plan_v2 = self.approve_goal(sid, "  the LOGIN form starts empty. ")
+
+        suites = self.ok(self.client.get(f"/sessions/{sid}/suites"))
+        self.assertEqual([(s["name"], s["latest_plan_version"]) for s in suites], [
+            ("The login form starts empty.", 2),
+            ("Search returns matching products.", 1),
+        ])
+        login_suite, search_suite = (s["suite_id"] for s in suites)
+
+        plans = self.ok(self.client.get(f"/sessions/{sid}/artifacts/test_plan/versions",
+                                        params={"suite_id": login_suite}))
+        self.assertEqual([p["version_id"] for p in plans], [login_plan_v2, login_plan])
+        self.assertEqual(plans[0]["parent_version_id"], login_plan)
+
+        search = self.ok(self.client.get(f"/sessions/{sid}/artifacts/test_plan/versions/1",
+                                         params={"suite_id": search_suite}))
+        self.assertEqual(search["version_id"], search_plan)
+        self.assertIsNone(search["parent_version_id"])
+
+        # Code follows its plan's suite, and a number alone is now ambiguous.
+        code = self.ok(self.post(f"/sessions/{sid}/code/generate", {"plan_version_id": search_plan}))
+        self.assertEqual((code["suite_id"], code["version_number"]), (search_suite, 1))
+        self.assertEqual(self.approve_status(sid, 1), 422)
+        self.ok(self.client.post(f"/sessions/{sid}/code/versions/1/approve",
+                                 params={"suite_id": search_suite}, json={"decision": "approve"}))
+        self.ok(self.run_code(sid, code["version_id"]))
+
+    def approve_status(self, sid, number):
+        return self.post(f"/sessions/{sid}/code/versions/{number}/approve", {"decision": "approve"}).status_code
 
     # -- bypass attempts ----------------------------------------------------
 

@@ -9,7 +9,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from weakref import WeakValueDictionary
 
-from fastapi import HTTPException, Request, status
+from fastapi import HTTPException, Query, Request, status
 
 from backend.app.persistence import (
     ApprovalGateError,
@@ -19,6 +19,8 @@ from backend.app.persistence import (
     SessionNotFoundError,
     SessionRepository,
     SnapshotNotFoundError,
+    SuiteRequiredError,
+    TestSuiteNotFoundError,
 )
 from backend.app.schemas.artifacts import (
     ApprovalDecisionRequest,
@@ -50,6 +52,15 @@ _NOT_FOUND_MESSAGES: tuple[tuple[type[LookupError], str], ...] = (
     (SnapshotNotFoundError, "Evidence snapshot not found in this session."),
     (ArtifactVersionNotFoundError, "Artifact version not found in this session."),
     (MaintenanceReportNotFoundError, "Maintenance report not found in this session."),
+    (TestSuiteNotFoundError, "Test suite not found in this session."),
+)
+
+# Optional `?suite_id=` on every route that addresses a version by number.
+# Omitted: the session's only suite is used; with several suites the server
+# answers 422 instead of guessing.
+SuiteQuery = Query(
+    None,
+    description="Test suite of the version. Required once the session has several suites.",
 )
 
 
@@ -60,6 +71,8 @@ def repository_errors() -> Iterator[None]:
         yield
     except ApprovalGateError as error:
         raise HTTPException(status.HTTP_409_CONFLICT, detail=str(error)) from error
+    except SuiteRequiredError as error:
+        raise HTTPException(422, detail=str(error)) from error
     except LookupError as error:
         for kind, message in _NOT_FOUND_MESSAGES:
             if isinstance(error, kind):
@@ -81,9 +94,13 @@ def require_version(
     session_id: str,
     artifact_type: ArtifactType,
     version_number: int,
+    suite_id: str | None = None,
 ) -> ArtifactVersionDetail:
     require_session(repository, session_id)
-    version = repository.get_artifact_version(session_id, artifact_type, version_number)
+    with repository_errors():
+        version = repository.get_artifact_version(
+            session_id, artifact_type, version_number, suite_id,
+        )
     if version is None:
         raise HTTPException(
             status.HTTP_404_NOT_FOUND,

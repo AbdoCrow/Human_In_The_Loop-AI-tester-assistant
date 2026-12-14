@@ -13,6 +13,7 @@ from backend.app.model_adapter import ModelOutputError, OllamaError
 from backend.app.persistence import SessionRepository
 from backend.app.routes.common import (
     PLAN_LINK_KEY,
+    SuiteQuery,
     ModelCallRecorder,
     code_payload,
     decide_version,
@@ -103,7 +104,9 @@ async def save_code_version(
     # Lock only the read-head-then-write, never the (slow) model call.
     async with session_lock(session_id):
         if parent_version_id is None:
-            head = repository.get_head_artifact_version(session_id, "playwright_code")
+            head = repository.get_head_artifact_version(
+                session_id, "playwright_code", base.suite_id,
+            )
             parent_version_id = head.version_id if head else None
         with repository_errors():
             version = repository.create_artifact_version(
@@ -116,6 +119,8 @@ async def save_code_version(
                 canonical_text=render_canonical_text("playwright_code", content),
                 validation=validation,
                 parent_version_id=parent_version_id,
+                # Code lives in its plan's suite; edits and revisions stay there.
+                suite_id=base.suite_id,
             )
 
     if recorder is not None:
@@ -239,10 +244,11 @@ async def edit_code_version(
     version_number: int,
     payload: CodeEditRequest,
     request: Request,
+    suite_id: str | None = SuiteQuery,
 ) -> ArtifactVersionDetail:
     """Save a tester's manual edit as a new validated, pending_review version."""
     repository = get_repository(request)
-    base = require_version(repository, session_id, "playwright_code", version_number)
+    base = require_version(repository, session_id, "playwright_code", version_number, suite_id)
     snapshot = require_snapshot(repository, session_id, base.snapshot_id)
     base_code = code_payload(base)
 
@@ -289,9 +295,12 @@ async def approve_code_version(
     version_number: int,
     payload: ApprovalDecisionRequest,
     request: Request,
+    suite_id: str | None = SuiteQuery,
 ) -> ArtifactVersionDetail:
     """Explicit Approve-for-Execution gate, bound to this exact immutable version."""
     repository = get_repository(request)
     async with session_lock(session_id):
-        version = require_version(repository, session_id, "playwright_code", version_number)
+        version = require_version(
+            repository, session_id, "playwright_code", version_number, suite_id,
+        )
         return decide_version(repository, session_id, version, payload)

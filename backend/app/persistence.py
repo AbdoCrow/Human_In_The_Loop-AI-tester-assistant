@@ -7,9 +7,11 @@ from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Literal, get_args
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 
 from backend.app.schemas.artifacts import (
+    SuiteSummary,
     ApprovalStatus,
     ArtifactType,
     ArtifactVersionDetail,
@@ -37,7 +39,101 @@ from backend.app.schemas.model_usage import (
 )
 
 
-SCHEMA = """
+# ---------------------------------------------------------------------------
+# Shared DDL for test suites and artifact versions. Used both by SCHEMA (fresh
+# files) and by the v3 rebuild migration (existing files), so both paths create
+# exactly the same table, constraints and trigger.
+# ---------------------------------------------------------------------------
+
+TEST_SUITES_DDL = """
+-- A test suite groups the plan and code versions for one goal on one page.
+-- Each suite has its own version numbering and lineage.
+CREATE TABLE IF NOT EXISTS test_suites (
+    suite_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    suite_key TEXT NOT NULL,
+    name TEXT NOT NULL,
+    testing_goal TEXT,
+    url TEXT,
+    created_at TEXT NOT NULL,
+    UNIQUE (session_id, suite_key)
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_test_suites_immutable
+BEFORE UPDATE ON test_suites
+BEGIN
+    SELECT RAISE(ABORT, 'test suites are immutable');
+END;
+"""
+
+ARTIFACT_VERSIONS_DDL = """
+-- Immutable version history for test plans and generated code, numbered per suite.
+CREATE TABLE IF NOT EXISTS artifact_versions (
+    version_id TEXT PRIMARY KEY,
+    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
+    suite_id TEXT NOT NULL REFERENCES test_suites(suite_id),
+    inspection_id TEXT NOT NULL,
+    snapshot_id TEXT REFERENCES inspection_snapshots(snapshot_id),
+    artifact_type TEXT NOT NULL
+        CHECK (artifact_type IN ('test_plan', 'playwright_code')),
+    version_number INTEGER NOT NULL CHECK (version_number >= 1),
+    parent_version_id TEXT REFERENCES artifact_versions(version_id),
+    restored_from_version_id TEXT REFERENCES artifact_versions(version_id),
+    source_action TEXT NOT NULL CHECK (source_action IN (
+        'ai_generated', 'human_edit', 'feedback_revision',
+        'maintenance_repair', 'restored'
+    )),
+    approval_status TEXT NOT NULL DEFAULT 'pending_review'
+        CHECK (approval_status IN ('pending_review', 'approved', 'rejected')),
+    approved_at TEXT,
+    approval_note TEXT,
+    created_at TEXT NOT NULL,
+    content TEXT NOT NULL,
+    canonical_text TEXT NOT NULL,
+    content_sha256 TEXT NOT NULL,
+    validation TEXT,
+    UNIQUE (session_id, artifact_type, suite_id, version_number)
+);
+"""
+
+ARTIFACT_VERSIONS_TRIGGER_DDL = """
+-- Only the one-time approval decision may change, and only while pending.
+CREATE TRIGGER IF NOT EXISTS trg_artifact_versions_immutable
+BEFORE UPDATE ON artifact_versions
+WHEN OLD.approval_status != 'pending_review'
+    OR NEW.version_id IS NOT OLD.version_id
+    OR NEW.session_id IS NOT OLD.session_id
+    OR NEW.suite_id IS NOT OLD.suite_id
+    OR NEW.inspection_id IS NOT OLD.inspection_id
+    OR NEW.snapshot_id IS NOT OLD.snapshot_id
+    OR NEW.artifact_type IS NOT OLD.artifact_type
+    OR NEW.version_number IS NOT OLD.version_number
+    OR NEW.parent_version_id IS NOT OLD.parent_version_id
+    OR NEW.restored_from_version_id IS NOT OLD.restored_from_version_id
+    OR NEW.source_action IS NOT OLD.source_action
+    OR NEW.created_at IS NOT OLD.created_at
+    OR NEW.content IS NOT OLD.content
+    OR NEW.canonical_text IS NOT OLD.canonical_text
+    OR NEW.content_sha256 IS NOT OLD.content_sha256
+    OR NEW.validation IS NOT OLD.validation
+BEGIN
+    SELECT RAISE(ABORT, 'artifact versions are immutable once decided');
+END;
+"""
+
+# Columns copied when rebuilding a v2 artifact_versions table (everything but suite_id).
+_ARTIFACT_VERSION_V2_COLUMNS = (
+    "version_id, session_id, inspection_id, snapshot_id, artifact_type, version_number, "
+    "parent_version_id, restored_from_version_id, source_action, approval_status, "
+    "approved_at, approval_note, created_at, content, canonical_text, content_sha256, validation"
+)
+
+DEFAULT_SUITE_KEY = "default"
+DEFAULT_SUITE_NAME = "Default suite"
+
+
+SCHEMA = (
+    """
 CREATE TABLE IF NOT EXISTS sessions (
     session_id TEXT PRIMARY KEY,
     created_at TEXT NOT NULL,
@@ -118,55 +214,11 @@ BEGIN
     SELECT RAISE(ABORT, 'inspection snapshots are immutable');
 END;
 
--- Immutable version history for test plans and generated code.
-CREATE TABLE IF NOT EXISTS artifact_versions (
-    version_id TEXT PRIMARY KEY,
-    session_id TEXT NOT NULL REFERENCES sessions(session_id) ON DELETE CASCADE,
-    inspection_id TEXT NOT NULL,
-    snapshot_id TEXT REFERENCES inspection_snapshots(snapshot_id),
-    artifact_type TEXT NOT NULL
-        CHECK (artifact_type IN ('test_plan', 'playwright_code')),
-    version_number INTEGER NOT NULL CHECK (version_number >= 1),
-    parent_version_id TEXT REFERENCES artifact_versions(version_id),
-    restored_from_version_id TEXT REFERENCES artifact_versions(version_id),
-    source_action TEXT NOT NULL CHECK (source_action IN (
-        'ai_generated', 'human_edit', 'feedback_revision',
-        'maintenance_repair', 'restored'
-    )),
-    approval_status TEXT NOT NULL DEFAULT 'pending_review'
-        CHECK (approval_status IN ('pending_review', 'approved', 'rejected')),
-    approved_at TEXT,
-    approval_note TEXT,
-    created_at TEXT NOT NULL,
-    content TEXT NOT NULL,
-    canonical_text TEXT NOT NULL,
-    content_sha256 TEXT NOT NULL,
-    validation TEXT,
-    UNIQUE (session_id, artifact_type, version_number)
-);
-
--- Only the one-time approval decision may change, and only while pending.
-CREATE TRIGGER IF NOT EXISTS trg_artifact_versions_immutable
-BEFORE UPDATE ON artifact_versions
-WHEN OLD.approval_status != 'pending_review'
-    OR NEW.version_id IS NOT OLD.version_id
-    OR NEW.session_id IS NOT OLD.session_id
-    OR NEW.inspection_id IS NOT OLD.inspection_id
-    OR NEW.snapshot_id IS NOT OLD.snapshot_id
-    OR NEW.artifact_type IS NOT OLD.artifact_type
-    OR NEW.version_number IS NOT OLD.version_number
-    OR NEW.parent_version_id IS NOT OLD.parent_version_id
-    OR NEW.restored_from_version_id IS NOT OLD.restored_from_version_id
-    OR NEW.source_action IS NOT OLD.source_action
-    OR NEW.created_at IS NOT OLD.created_at
-    OR NEW.content IS NOT OLD.content
-    OR NEW.canonical_text IS NOT OLD.canonical_text
-    OR NEW.content_sha256 IS NOT OLD.content_sha256
-    OR NEW.validation IS NOT OLD.validation
-BEGIN
-    SELECT RAISE(ABORT, 'artifact versions are immutable once decided');
-END;
-
+"""
+    + TEST_SUITES_DDL
+    + ARTIFACT_VERSIONS_DDL
+    + ARTIFACT_VERSIONS_TRIGGER_DDL
+    + """
 -- One isolated pytest run of an approved code version. Append-only.
 CREATE TABLE IF NOT EXISTS execution_runs (
     run_id TEXT PRIMARY KEY,
@@ -254,10 +306,11 @@ BEGIN
     SELECT RAISE(ABORT, 'maintenance report is final or its identity cannot change');
 END;
 """
+)
 
 
 # Bumped whenever the schema changes; stored in `PRAGMA user_version`.
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 
 # Columns added to Phase 1 `model_calls` tables. Applied by `_migrate()` on every
 # startup so fresh and existing database files converge on the same shape.
@@ -287,6 +340,14 @@ class MaintenanceReportNotFoundError(LookupError):
 
 class ApprovalGateError(ValueError):
     """A version cannot be created or decided in the requested approval state."""
+
+
+class TestSuiteNotFoundError(LookupError):
+    __test__ = False  # not a pytest test class
+
+
+class SuiteRequiredError(ValueError):
+    """The session has several test suites, so a version number alone is ambiguous."""
 
 
 def _now() -> str:
@@ -330,6 +391,25 @@ def _usage_summary_from_row(row: tuple) -> ModelUsageSummary:
     )
 
 
+def suite_key(url: str | None, testing_goal: str | None) -> str:
+    """Identity of a test suite: the page plus the goal, ignoring cosmetic differences."""
+    clean_url = ""
+    if url:
+        parts = urlsplit(url.strip())
+        clean_url = urlunsplit((
+            parts.scheme.lower(), parts.netloc.lower(), parts.path.rstrip("/"), parts.query, "",
+        ))
+    clean_goal = " ".join((testing_goal or "").split()).casefold()
+    return _sha256(f"{clean_url}\n{clean_goal}")
+
+
+def _suite_name(testing_goal: str | None) -> str:
+    goal = " ".join((testing_goal or "").split())
+    if not goal:
+        return "Untitled suite"
+    return goal if len(goal) <= 80 else goal[:77] + "..."
+
+
 def _sha256(text: str) -> str:
     return hashlib.sha256(text.encode("utf-8")).hexdigest()
 
@@ -351,7 +431,7 @@ _SNAPSHOT_COLUMNS = """
 _VERSION_SUMMARY_COLUMNS = """
     version_id, session_id, inspection_id, snapshot_id, artifact_type,
     version_number, parent_version_id, restored_from_version_id,
-    source_action, approval_status, approved_at, created_at
+    source_action, approval_status, approved_at, created_at, suite_id
 """
 
 _VERSION_DETAIL_COLUMNS = _VERSION_SUMMARY_COLUMNS + ", content, canonical_text, validation"
@@ -383,6 +463,7 @@ def _version_summary_fields(row: tuple) -> dict[str, object]:
         "approval_status": row[9],
         "approved_at": _parse_datetime(row[10]),
         "created_at": datetime.fromisoformat(row[11]),
+        "suite_id": row[12],
     }
 
 
@@ -393,9 +474,9 @@ def _version_summary_from_row(row: tuple) -> ArtifactVersionSummary:
 def _version_detail_from_row(row: tuple) -> ArtifactVersionDetail:
     return ArtifactVersionDetail(
         **_version_summary_fields(row),
-        content=json.loads(row[12]),
-        canonical_text=row[13],
-        validation=ValidationReport.model_validate_json(row[14]) if row[14] else None,
+        content=json.loads(row[13]),
+        canonical_text=row[14],
+        validation=ValidationReport.model_validate_json(row[15]) if row[15] else None,
     )
 
 _RUN_SUMMARY_COLUMNS = """
@@ -444,9 +525,14 @@ class SessionRepository:
         # is protected with a lock instead of being tied to its creating thread.
         self._lock = threading.Lock()
         self._connection = sqlite3.connect(database_path, check_same_thread=False)
-        self._connection.execute("PRAGMA foreign_keys = ON")
-        self._connection.executescript(SCHEMA)
-        self._migrate()
+        try:
+            self._connection.execute("PRAGMA foreign_keys = ON")
+            self._connection.executescript(SCHEMA)
+            self._migrate()
+        except Exception:
+            # Never leave the file locked behind a half-opened repository.
+            self._connection.close()
+            raise
     
     def _migrate(self) -> None:
         """Bring Phase 1 database files up to the current schema without data loss."""
@@ -469,7 +555,90 @@ class SessionRepository:
                     ON model_calls(session_id, agent_role)
                 """
             )
+
+        # Raises (and rolls back) on failure, so the version below is only
+        # stamped once every step has succeeded.
+        self._migrate_artifact_versions_to_suites()
+        with self._transaction() as connection:
             connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+
+    def _migrate_artifact_versions_to_suites(self) -> None:
+        """v2 -> v3: rebuild artifact_versions with suite_id and per-suite numbering.
+
+        SQLite cannot change a UNIQUE constraint in place, so this follows SQLite's
+        documented rebuild procedure in one transaction: create the new table, copy
+        every row (assigning each session's existing versions to one default suite),
+        drop the old table, rename, recreate the trigger, then verify all foreign keys.
+        Any failure rolls the whole rebuild back.
+        """
+        with self._lock:
+            columns = {row[1] for row in self._connection.execute("PRAGMA table_info(artifact_versions)")}
+            if "suite_id" in columns:
+                return
+
+            connection = self._connection
+            # Must be changed outside a transaction; runs and reports keep pointing
+            # at the same version IDs, which foreign_key_check confirms below.
+            connection.execute("PRAGMA foreign_keys = OFF")
+            try:
+                connection.execute("BEGIN IMMEDIATE")
+                try:
+                    now = _now()
+                    sessions = [
+                        row[0] for row in connection.execute(
+                            "SELECT DISTINCT session_id FROM artifact_versions ORDER BY session_id"
+                        )
+                    ]
+                    for session_id in sessions:
+                        connection.execute(
+                            """
+                            INSERT OR IGNORE INTO test_suites
+                                (suite_id, session_id, suite_key, name, testing_goal, url, created_at)
+                            VALUES (?, ?, ?, ?, NULL, NULL, ?)
+                            """,
+                            (uuid4().hex, session_id, DEFAULT_SUITE_KEY, DEFAULT_SUITE_NAME, now),
+                        )
+
+                    connection.execute(ARTIFACT_VERSIONS_DDL.replace(
+                        "CREATE TABLE IF NOT EXISTS artifact_versions (",
+                        "CREATE TABLE artifact_versions_v3 (",
+                    ))
+                    connection.execute(
+                        f"""
+                        INSERT INTO artifact_versions_v3 (suite_id, {_ARTIFACT_VERSION_V2_COLUMNS})
+                        SELECT suites.suite_id, {", ".join(
+                            "versions." + c.strip() for c in _ARTIFACT_VERSION_V2_COLUMNS.split(",")
+                        )}
+                        FROM artifact_versions AS versions
+                        JOIN test_suites AS suites
+                            ON suites.session_id = versions.session_id
+                           AND suites.suite_key = ?
+                        ORDER BY versions.rowid
+                        """,
+                        (DEFAULT_SUITE_KEY,),
+                    )
+                    copied = connection.execute("SELECT COUNT(*) FROM artifact_versions_v3").fetchone()[0]
+                    original = connection.execute("SELECT COUNT(*) FROM artifact_versions").fetchone()[0]
+                    if copied != original:
+                        raise sqlite3.DatabaseError(
+                            f"Suite migration copied {copied} of {original} artifact versions."
+                        )
+
+                    connection.execute("DROP TABLE artifact_versions")
+                    connection.execute("ALTER TABLE artifact_versions_v3 RENAME TO artifact_versions")
+                    connection.execute(ARTIFACT_VERSIONS_TRIGGER_DDL)
+
+                    problems = connection.execute("PRAGMA foreign_key_check").fetchall()
+                    if problems:
+                        raise sqlite3.IntegrityError(f"Suite migration broke foreign keys: {problems[:5]}")
+
+                    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                    connection.execute("COMMIT")
+                except Exception:
+                    connection.execute("ROLLBACK")
+                    raise
+            finally:
+                connection.execute("PRAGMA foreign_keys = ON")
 
     def close(self) -> None:
         with self._lock:
@@ -930,23 +1099,154 @@ class SessionRepository:
         return _snapshot_from_row(row) if row else None
 
     # immutable artifact versions
+    # -- test suites ---------------------------------------------------------
+
+    def get_or_create_test_suite(
+        self,
+        session_id: str,
+        *,
+        url: str | None,
+        testing_goal: str | None,
+    ) -> SuiteSummary:
+        """The suite for this goal on this page; created the first time it is approved."""
+        key = suite_key(url, testing_goal)
+        with self._transaction() as connection:
+            self._require_session(connection, session_id)
+            connection.execute(
+                """
+                INSERT OR IGNORE INTO test_suites
+                    (suite_id, session_id, suite_key, name, testing_goal, url, created_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?)
+                """,
+                (uuid4().hex, session_id, key, _suite_name(testing_goal), testing_goal, url, _now()),
+            )
+            suite_id = connection.execute(
+                "SELECT suite_id FROM test_suites WHERE session_id = ? AND suite_key = ?",
+                (session_id, key),
+            ).fetchone()[0]
+
+        return self.get_test_suite(session_id, suite_id)
+
+    def _default_suite_id(self, connection: sqlite3.Connection, session_id: str) -> str:
+        connection.execute(
+            """
+            INSERT OR IGNORE INTO test_suites
+                (suite_id, session_id, suite_key, name, testing_goal, url, created_at)
+            VALUES (?, ?, ?, ?, NULL, NULL, ?)
+            """,
+            (uuid4().hex, session_id, DEFAULT_SUITE_KEY, DEFAULT_SUITE_NAME, _now()),
+        )
+        return connection.execute(
+            "SELECT suite_id FROM test_suites WHERE session_id = ? AND suite_key = ?",
+            (session_id, DEFAULT_SUITE_KEY),
+        ).fetchone()[0]
+
+    _SUITE_SUMMARY_SQL = """
+        SELECT suites.suite_id, suites.session_id, suites.name, suites.testing_goal,
+               suites.url, suites.created_at,
+               MAX(CASE WHEN versions.artifact_type = 'test_plan'
+                        THEN versions.version_number END),
+               MAX(CASE WHEN versions.artifact_type = 'playwright_code'
+                        THEN versions.version_number END),
+               COUNT(versions.version_id)
+        FROM test_suites AS suites
+        LEFT JOIN artifact_versions AS versions ON versions.suite_id = suites.suite_id
+        WHERE suites.session_id = ?
+    """
+
+    @staticmethod
+    def _suite_from_row(row: tuple) -> SuiteSummary:
+        return SuiteSummary(
+            suite_id=row[0],
+            session_id=row[1],
+            name=row[2],
+            testing_goal=row[3],
+            url=row[4],
+            created_at=datetime.fromisoformat(row[5]),
+            latest_plan_version=row[6],
+            latest_code_version=row[7],
+            version_count=row[8],
+        )
+
+    def list_test_suites(self, session_id: str) -> list[SuiteSummary]:
+        """Suites of a session, oldest first, with their latest plan and code numbers."""
+        with self._transaction() as connection:
+            self._require_session(connection, session_id)
+            rows = connection.execute(
+                self._SUITE_SUMMARY_SQL
+                + " GROUP BY suites.suite_id ORDER BY suites.created_at, suites.rowid",
+                (session_id,),
+            ).fetchall()
+
+        return [self._suite_from_row(row) for row in rows]
+
+    def get_test_suite(self, session_id: str, suite_id: str) -> SuiteSummary:
+        with self._transaction() as connection:
+            row = connection.execute(
+                self._SUITE_SUMMARY_SQL + " AND suites.suite_id = ? GROUP BY suites.suite_id",
+                (session_id, suite_id),
+            ).fetchone()
+
+        if row is None:
+            raise TestSuiteNotFoundError(suite_id)
+        return self._suite_from_row(row)
+
+    def _resolve_suite_id(
+        self,
+        connection: sqlite3.Connection,
+        session_id: str,
+        suite_id: str | None,
+    ) -> str | None:
+        """Validate an explicit suite, or pick the session's only suite.
+
+        Returns None when the session has no suites yet. Raises SuiteRequiredError
+        when several suites exist: a version number alone would be ambiguous.
+        """
+        if suite_id is not None:
+            row = connection.execute(
+                "SELECT 1 FROM test_suites WHERE suite_id = ? AND session_id = ?",
+                (suite_id, session_id),
+            ).fetchone()
+            if row is None:
+                raise TestSuiteNotFoundError(suite_id)
+            return suite_id
+
+        suites = connection.execute(
+            "SELECT suite_id FROM test_suites WHERE session_id = ? LIMIT 2",
+            (session_id,),
+        ).fetchall()
+        if len(suites) > 1:
+            raise SuiteRequiredError(
+                "This session has several test suites; pass suite_id to choose one."
+            )
+        return suites[0][0] if suites else None
+
+    # -- artifact versions ---------------------------------------------------
+
     def _require_version_link(
         self,
         connection: sqlite3.Connection,
         session_id: str,
         version_id: str,
         artifact_type: ArtifactType | None = None,
-    ) -> None:
+        suite_id: str | None = None,
+    ) -> str:
+        """Check a linked version belongs to this session (and type/suite); return its suite."""
         row = connection.execute(
             """
-            SELECT artifact_type FROM artifact_versions
+            SELECT artifact_type, suite_id FROM artifact_versions
             WHERE version_id = ? AND session_id = ?
             """,
             (version_id, session_id),
         ).fetchone()
 
-        if row is None or (artifact_type is not None and row[0] != artifact_type):
+        if (
+            row is None
+            or (artifact_type is not None and row[0] != artifact_type)
+            or (suite_id is not None and row[1] != suite_id)
+        ):
             raise ArtifactVersionNotFoundError(version_id)
+        return row[1]
 
     def _select_version(
         self,
@@ -976,8 +1276,14 @@ class SessionRepository:
         approval_status: ApprovalStatus = "pending_review",
         parent_version_id: str | None = None,
         restored_from_version_id: str | None = None,
+        suite_id: str | None = None,
     ) -> ArtifactVersionDetail:
-        """Append a new immutable head version with the next version number."""
+        """Append a new immutable head version with the next number in its suite.
+
+        The suite is the explicit `suite_id`, else the suite of the parent or
+        restored version, else the session's default suite. Parent and restore
+        links must stay inside that suite.
+        """
         if approval_status == "rejected":
             raise ApprovalGateError("A version cannot be created already rejected.")
         if artifact_type == "playwright_code" and approval_status != "pending_review":
@@ -989,6 +1295,9 @@ class SessionRepository:
         with self._transaction() as connection:
             self._require_session(connection, session_id)
 
+            if suite_id is not None:
+                self._resolve_suite_id(connection, session_id, suite_id)
+
             if snapshot_id is not None:
                 snapshot_row = connection.execute(
                     "SELECT 1 FROM inspection_snapshots WHERE snapshot_id = ? AND session_id = ?",
@@ -999,31 +1308,38 @@ class SessionRepository:
 
             for linked_id in (parent_version_id, restored_from_version_id):
                 if linked_id is not None:
-                    self._require_version_link(connection, session_id, linked_id, artifact_type)
+                    linked_suite = self._require_version_link(
+                        connection, session_id, linked_id, artifact_type, suite_id,
+                    )
+                    suite_id = suite_id or linked_suite
+
+            if suite_id is None:
+                suite_id = self._default_suite_id(connection, session_id)
 
             # Safe without a race: the repository lock serialises all writers.
             next_number = connection.execute(
                 """
                 SELECT COALESCE(MAX(version_number), 0) + 1 FROM artifact_versions
-                WHERE session_id = ? AND artifact_type = ?
+                WHERE session_id = ? AND artifact_type = ? AND suite_id = ?
                 """,
-                (session_id, artifact_type),
+                (session_id, artifact_type, suite_id),
             ).fetchone()[0]
 
             version_id = uuid4().hex
             connection.execute(
                 """
                 INSERT INTO artifact_versions (
-                    version_id, session_id, inspection_id, snapshot_id, artifact_type,
+                    version_id, session_id, suite_id, inspection_id, snapshot_id, artifact_type,
                     version_number, parent_version_id, restored_from_version_id,
                     source_action, approval_status, approved_at, created_at,
                     content, canonical_text, content_sha256, validation
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     version_id,
                     session_id,
+                    suite_id,
                     inspection_id,
                     snapshot_id,
                     artifact_type,
@@ -1048,17 +1364,19 @@ class SessionRepository:
         self,
         session_id: str,
         artifact_type: ArtifactType,
+        suite_id: str | None = None,
     ) -> list[ArtifactVersionSummary]:
-        """All versions of one artifact type, newest first."""
+        """All versions of one artifact type in one suite, newest first."""
         with self._transaction() as connection:
             self._require_session(connection, session_id)
+            suite_id = self._resolve_suite_id(connection, session_id, suite_id)
             rows = connection.execute(
                 f"""
                 SELECT {_VERSION_SUMMARY_COLUMNS} FROM artifact_versions
-                WHERE session_id = ? AND artifact_type = ?
+                WHERE session_id = ? AND artifact_type = ? AND suite_id = ?
                 ORDER BY version_number DESC
                 """,
-                (session_id, artifact_type),
+                (session_id, artifact_type, suite_id),
             ).fetchall()
 
         return [_version_summary_from_row(row) for row in rows]
@@ -1068,14 +1386,17 @@ class SessionRepository:
         session_id: str,
         artifact_type: ArtifactType,
         version_number: int,
+        suite_id: str | None = None,
     ) -> ArtifactVersionDetail | None:
         with self._transaction() as connection:
+            suite_id = self._resolve_suite_id(connection, session_id, suite_id)
             row = connection.execute(
                 f"""
                 SELECT {_VERSION_DETAIL_COLUMNS} FROM artifact_versions
-                WHERE session_id = ? AND artifact_type = ? AND version_number = ?
+                WHERE session_id = ? AND artifact_type = ? AND suite_id = ?
+                  AND version_number = ?
                 """,
-                (session_id, artifact_type, version_number),
+                (session_id, artifact_type, suite_id, version_number),
             ).fetchone()
 
         return _version_detail_from_row(row) if row else None
@@ -1094,15 +1415,17 @@ class SessionRepository:
         self,
         session_id: str,
         artifact_type: ArtifactType,
+        suite_id: str | None = None,
     ) -> ArtifactVersionDetail | None:
         with self._transaction() as connection:
+            suite_id = self._resolve_suite_id(connection, session_id, suite_id)
             row = connection.execute(
                 f"""
                 SELECT {_VERSION_DETAIL_COLUMNS} FROM artifact_versions
-                WHERE session_id = ? AND artifact_type = ?
+                WHERE session_id = ? AND artifact_type = ? AND suite_id = ?
                 ORDER BY version_number DESC LIMIT 1
                 """,
-                (session_id, artifact_type),
+                (session_id, artifact_type, suite_id),
             ).fetchone()
 
         return _version_detail_from_row(row) if row else None
