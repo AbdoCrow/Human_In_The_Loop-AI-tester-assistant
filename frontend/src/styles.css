@@ -1361,6 +1361,25 @@ textarea:disabled {
   overflow-wrap: anywhere;
 }
 
+.test-case.is-rejected {
+  border-color: #f0b8b8;
+  background: #fdf5f5;
+}
+
+.test-case.is-rejected > :is(h3, p, ul, .test-case-table) {
+  opacity: 0.55;
+}
+
+.button-reject {
+  border-color: #f0b8b8;
+  color: #b42318;
+  background: #fff;
+}
+
+.button-reject:hover:not(:disabled) {
+  background: #fdecec;
+}
+
 .test-case ul {
   padding-left: 22px;
 }

@@ -164,11 +164,15 @@ export function TestCaseReview({ workflow, disabled, onAction, onRegenerate }: P
       </div>
       {workflow.evidence_summary && <EvidencePanel evidence={workflow.evidence_summary} />}
       {drafts.map((test) => (
-        <article key={test.test_id} className="test-case">
+        <article key={test.test_id}
+          className={`test-case${statusFor(test.test_id) === 'Rejected' ? ' is-rejected' : ''}`}>
           <CaseDetails test={test} status={statusFor(test.test_id)} />
           {inReview && (
             <>
-              <button type="button" className="text-button" disabled={disabled}
+              <button type="button"
+                className={`button button-small ${rejected.includes(test.test_id) ? 'button-secondary' : 'button-reject'}`}
+                disabled={disabled}
+                aria-pressed={rejected.includes(test.test_id)}
                 onClick={() => setRejected((ids) => ids.includes(test.test_id)
                   ? ids.filter((id) => id !== test.test_id) : [...ids, test.test_id])}
               >
