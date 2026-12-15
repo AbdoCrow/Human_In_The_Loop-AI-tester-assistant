@@ -52,11 +52,13 @@ function Import-DotEnv {
 
 function Find-Cloudflared {
     $candidates = @(
-        (Get-Command cloudflared -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
-        "C:\Program Files (x86)\cloudflared\cloudflared.exe",
-        "C:\Program Files\cloudflared\cloudflared.exe"
-    ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
-    if ($candidates) { return $candidates[0] }
+        @(
+            (Get-Command cloudflared -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source),
+            "C:\Program Files (x86)\cloudflared\cloudflared.exe",
+            "C:\Program Files\cloudflared\cloudflared.exe"
+        ) | Where-Object { $_ -and (Test-Path $_) } | Select-Object -Unique
+    )
+    if ($candidates.Count -gt 0) { return [string]$candidates[0] }
     return $null
 }
 
@@ -123,8 +125,8 @@ if (-not $cloudflared) {
     exit 1
 }
 
-$portInUse = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue
-if ($portInUse) {
+$portInUse = @(Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue)
+if ($portInUse.Count -gt 0) {
     Write-Host "ERROR: Port $Port is already in use by PID $($portInUse[0].OwningProcess). Stop it or pass -Port 8001." -ForegroundColor Red
     exit 1
 }
