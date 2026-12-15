@@ -11,6 +11,7 @@ from runner.executor import (
     _k_expression,
     _validate_sandbox_filename,
     build_sanitized_env,
+    run_isolated_pytest,
     write_sandbox_workspace,
 )
 
@@ -96,6 +97,22 @@ class WorkspaceTests(unittest.TestCase):
 class ConftestTemplateTests(unittest.TestCase):
     def test_template_is_valid_python(self):
         ast.parse(CONFTEST_TEMPLATE)
+
+
+class IsolatedExecutionEncodingTests(unittest.TestCase):
+    def test_host_python_runs_pytest_and_decodes_unicode_failure_output(self):
+        output = run_isolated_pytest(
+            target_url="http://127.0.0.1:8765/",
+            page_object_filename="pages/sample_page.py",
+            page_object_code="VALUE = 1\n",
+            test_spec_filename="tests/test_unicode.py",
+            test_spec_code='def test_tc_001_unicode():\n    assert False, "2 \\u00d7 locator mismatch"\n',
+        )
+        self.assertIsInstance(output.stdout, str)
+        self.assertIsInstance(output.stderr, str)
+        self.assertIn("locator mismatch", output.stdout)
+        self.assertIsNotNone(output.report)
+        self.assertEqual(output.report["cases"][0]["status"], "failed")
 
 
 if __name__ == "__main__":

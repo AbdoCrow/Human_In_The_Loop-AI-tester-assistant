@@ -241,8 +241,8 @@ async def propose_maintenance_repair(
     for prop_name, old_eid in current_code.element_bindings.items():
         if prop_name in changed_props:
             continue
-        matched_eid = old_eid if old_eid in rescan_registry else None
-        if matched_eid is None and prop_name in current_locators:
+        matched_eid = None
+        if prop_name in current_locators:
             try:
                 canon_current = canonicalize_python_locator(current_locators[prop_name])
                 matches = locator_to_rescan_ids.get(canon_current, [])
@@ -250,6 +250,8 @@ async def propose_maintenance_repair(
                     matched_eid = matches[0]
             except LocatorRegistryError:
                 pass
+        if matched_eid is None and old_eid in rescan_registry and prop_name not in current_locators:
+            matched_eid = old_eid
         if matched_eid is not None:
             unchanged_bindings.append({
                 "pom_property_name": prop_name,

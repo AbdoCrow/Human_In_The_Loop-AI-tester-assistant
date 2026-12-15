@@ -215,11 +215,26 @@ class MaintenanceApiTests(unittest.TestCase):
         self.assertEqual(self.runner.urls, [], "No browser capture before the gate passes.")
 
     def test_missing_engine_returns_503(self):
-        response = self.client.post(
-            "/sessions/s1/maintenance/rescan", json={"code_version_id": self.v1.version_id},
-        )
+        with patch(f"{ENGINE}.analyze_rescan_for_maintenance", side_effect=NotImplementedError):
+            response = self.client.post(
+                "/sessions/s1/maintenance/rescan", json={"code_version_id": self.v1.version_id},
+            )
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.client.get("/sessions/s1/maintenance/m1").status_code, 404)
+
+    def test_model_errors_during_rescan_map_to_502_and_503(self):
+        from backend.app.model_adapter import ModelOutputError, OllamaError
+
+        with patch(f"{ENGINE}.analyze_rescan_for_maintenance", side_effect=OllamaError("offline")):
+            self.assertEqual(
+                self.client.post("/sessions/s1/maintenance/rescan", json={"code_version_id": self.v1.version_id}).status_code,
+                503,
+            )
+        with patch(f"{ENGINE}.analyze_rescan_for_maintenance", side_effect=ModelOutputError("bad json")):
+            self.assertEqual(
+                self.client.post("/sessions/s1/maintenance/rescan", json={"code_version_id": self.v1.version_id}).status_code,
+                502,
+            )
 
     def test_engine_cannot_rebind_report_or_skip_states(self):
         wrong_code, _ = self.rescan(FakeEngine(code_version_id="other"))

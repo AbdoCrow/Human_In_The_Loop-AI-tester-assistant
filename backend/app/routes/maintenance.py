@@ -14,9 +14,11 @@ from uuid import uuid4
 from fastapi import APIRouter, HTTPException, Request, status
 
 from backend.app.maintenance import repair_service
+from backend.app.model_adapter import ModelOutputError, OllamaError
 from backend.app.persistence import SessionRepository
 from backend.app.routes.common import (
     PLAN_LINK_KEY,
+    ModelCallRecorder,
     code_payload,
     frozen_elements,
     get_repository,
@@ -210,6 +212,15 @@ async def rescan_and_analyze(
 
     current_code = code_payload(current)
     rescan_elements = frozen_elements(rescan_snapshot)
+    bound_ids = list(dict.fromkeys(current_code.element_bindings.values()))
+    clarify_recorder = ModelCallRecorder(
+        repository, session_id, rescan_inspection_id,
+        bound_ids, "maintenance_clarify", agent_role="planner",
+    )
+    repair_recorder = ModelCallRecorder(
+        repository, session_id, rescan_inspection_id,
+        bound_ids, "maintenance_repair", agent_role="coder",
+    )
     try:
         report = await repair_service.analyze_rescan_for_maintenance(
             session_id=session_id,
@@ -220,9 +231,16 @@ async def rescan_and_analyze(
             code_version_id=current.version_id,
             current_code=current_code,
             affected_tests_by_element=affected_tests_by_element(repository, session_id, current),
+            rescan_url=rescan_snapshot.url,
+            save_clarify_usage=clarify_recorder,
+            save_repair_usage=repair_recorder,
         )
     except NotImplementedError as error:
         raise _engine_unavailable() from error
+    except ModelOutputError as error:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
+    except OllamaError as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
 
     check_engine_identity(
         report,
@@ -279,16 +297,33 @@ async def clarify_ambiguous_change(
 
     current = require_version_id(repository, session_id, report.code_version_id, "playwright_code")
     current_code = code_payload(current)
-    rescan_elements = frozen_elements(require_snapshot(repository, session_id, report.rescan_snapshot_id))
+    rescan_snapshot = require_snapshot(repository, session_id, report.rescan_snapshot_id)
+    rescan_elements = frozen_elements(rescan_snapshot)
+    bound_ids = list(dict.fromkeys(current_code.element_bindings.values()))
+    clarify_recorder = ModelCallRecorder(
+        repository, session_id, report.rescan_inspection_id,
+        bound_ids, "maintenance_clarify", agent_role="planner",
+    )
+    repair_recorder = ModelCallRecorder(
+        repository, session_id, report.rescan_inspection_id,
+        bound_ids, "maintenance_repair", agent_role="coder",
+    )
     try:
         updated = await repair_service.resolve_maintenance_clarification(
             existing_report=report,
             selections=payload.selections,
             current_code=current_code,
             rescan_elements=rescan_elements,
+            rescan_url=rescan_snapshot.url,
+            save_clarify_usage=clarify_recorder,
+            save_repair_usage=repair_recorder,
         )
     except NotImplementedError as error:
         raise _engine_unavailable() from error
+    except ModelOutputError as error:
+        raise HTTPException(status.HTTP_502_BAD_GATEWAY, detail=str(error)) from error
+    except OllamaError as error:
+        raise HTTPException(status.HTTP_503_SERVICE_UNAVAILABLE, detail=str(error)) from error
 
     check_engine_identity(updated, **{name: getattr(report, name) for name in _ENGINE_IDENTITY_FIELDS})
     if updated.status not in ("clarification_required", "proposal_ready"):

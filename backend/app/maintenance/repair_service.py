@@ -3,6 +3,7 @@
 Owner: Member 2 (Browser Runner, Sandbox & Maintenance Engine Lead)
 """
 
+from collections.abc import Callable
 import difflib
 import uuid
 from datetime import datetime, timezone
@@ -16,6 +17,7 @@ from backend.app.schemas.maintenance import (
     LocatorDiffItem,
     MaintenanceReportResponse,
 )
+from backend.app.schemas.model_usage import ModelUsage
 
 
 def _unified_diff(old: CodeArtifactPayload, new: CodeArtifactPayload) -> str:
@@ -49,6 +51,8 @@ async def _build_repair_proposal(
     current_code: CodeArtifactPayload,
     rescan_elements: list[dict[str, object]],
     affected_tests_by_element: dict[str, list[str]],
+    rescan_url: str = "",
+    save_repair_usage: Callable[[ModelUsage], None] | None = None,
 ) -> MaintenanceReportResponse:
     """Hand verified/confirmed changes to the Coder repair workflow and attach the proposal.
 
@@ -61,11 +65,12 @@ async def _build_repair_proposal(
 
     result = await run_code_workflow(
         mode="repair",
-        target_url="",
+        target_url=rescan_url,
         frozen_elements=rescan_elements,
         expected_test_ids=_expected_test_ids(affected_tests_by_element),
         current_code=current_code,
         confirmed_changes=confirmed_changes,
+        save_usage=save_repair_usage,
     )
     return MaintenanceReportResponse(
         **base,
@@ -86,6 +91,9 @@ async def analyze_rescan_for_maintenance(
     code_version_id: str,
     current_code: CodeArtifactPayload,
     affected_tests_by_element: dict[str, list[str]],
+    rescan_url: str = "",
+    save_clarify_usage: Callable[[ModelUsage], None] | None = None,
+    save_repair_usage: Callable[[ModelUsage], None] | None = None,
 ) -> MaintenanceReportResponse:
     """Compare baseline snapshot vs. rescan and produce clean/clarification/proposal report."""
     diff_items = diff_inspections(
@@ -111,7 +119,11 @@ async def analyze_rescan_for_maintenance(
     # Anything uncertain or missing must go to the tester before touching code.
     needs_clarification = [item for item in diff_items if item.status in ("ambiguous", "removed")]
     if needs_clarification:
-        question = await draft_ambiguity_clarification(ambiguous_items=needs_clarification)
+        question = await draft_ambiguity_clarification(
+            ambiguous_items=needs_clarification,
+            target_url=rescan_url,
+            save_usage=save_clarify_usage,
+        )
         return MaintenanceReportResponse(
             **base,
             status="clarification_required",
@@ -125,6 +137,8 @@ async def analyze_rescan_for_maintenance(
         current_code=current_code,
         rescan_elements=rescan_elements,
         affected_tests_by_element=affected_tests_by_element,
+        rescan_url=rescan_url,
+        save_repair_usage=save_repair_usage,
     )
 
 
@@ -134,6 +148,9 @@ async def resolve_maintenance_clarification(
     selections: list[AmbiguitySelection],
     current_code: CodeArtifactPayload,
     rescan_elements: list[dict[str, object]],
+    rescan_url: str = "",
+    save_clarify_usage: Callable[[ModelUsage], None] | None = None,
+    save_repair_usage: Callable[[ModelUsage], None] | None = None,
 ) -> MaintenanceReportResponse:
     """Apply tester candidate selections for ambiguous elements and build the repair proposal."""
     selection_by_id = {selection.baseline_element_id: selection for selection in selections}
@@ -169,7 +186,11 @@ async def resolve_maintenance_clarification(
 
     unresolved = [item for item in updated_items if item.status in ("ambiguous", "removed")]
     if unresolved:
-        question = await draft_ambiguity_clarification(ambiguous_items=unresolved)
+        question = await draft_ambiguity_clarification(
+            ambiguous_items=unresolved,
+            target_url=rescan_url,
+            save_usage=save_clarify_usage,
+        )
         return MaintenanceReportResponse(
             **base,
             status="clarification_required",
@@ -188,4 +209,6 @@ async def resolve_maintenance_clarification(
         current_code=current_code,
         rescan_elements=rescan_elements,
         affected_tests_by_element=affected_tests_by_element,
+        rescan_url=rescan_url,
+        save_repair_usage=save_repair_usage,
     )

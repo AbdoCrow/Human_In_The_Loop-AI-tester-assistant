@@ -152,8 +152,8 @@ class ExecutionsApiTests(unittest.TestCase):
 
     def test_missing_execution_engine_returns_503(self):
         version = self.approved_code()
-        # No patch: Member 2's real stub raises NotImplementedError until it lands.
-        response = self.client.post("/sessions/s1/executions", json={"code_version_id": version.version_id})
+        with patch("backend.app.routes.executions.execute_approved_code", side_effect=NotImplementedError):
+            response = self.client.post("/sessions/s1/executions", json={"code_version_id": version.version_id})
         self.assertEqual(response.status_code, 503)
         self.assertEqual(self.env.repo.list_execution_runs("s1"), [])
 

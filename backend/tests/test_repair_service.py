@@ -174,6 +174,33 @@ class ResolveClarificationTests(unittest.TestCase):
             ))
         self.assertEqual(resolved.status, "clarification_required")
 
+    def test_forwards_rescan_url_and_usage_callbacks(self):
+        captured: dict[str, object] = {}
+
+        async def capture_workflow(**kwargs):
+            captured["workflow"] = kwargs
+            return _repaired_result()
+
+        def usage_cb(_u):
+            pass
+
+        with patch.object(repair_service, "run_code_workflow", side_effect=capture_workflow):
+            report = asyncio.run(repair_service.analyze_rescan_for_maintenance(
+                session_id="s1",
+                baseline_snapshot_id="snap-1",
+                baseline_elements=[EMAIL_V1, PASSWORD],
+                rescan_inspection_id="insp-2",
+                rescan_elements=[EMAIL_V2, PASSWORD],
+                code_version_id="cv-1",
+                current_code=CURRENT_CODE.model_copy(update={"element_bindings": {"email": "E1", "password": "E2"}}),
+                affected_tests_by_element={"E1": ["TC-001"]},
+                rescan_url="http://127.0.0.1:8765/v2/index.html",
+                save_repair_usage=usage_cb,
+            ))
+        self.assertEqual(report.status, "proposal_ready")
+        self.assertEqual(captured["workflow"]["target_url"], "http://127.0.0.1:8765/v2/index.html")
+        self.assertIs(captured["workflow"]["save_usage"], usage_cb)
+
 
 if __name__ == "__main__":
     unittest.main()

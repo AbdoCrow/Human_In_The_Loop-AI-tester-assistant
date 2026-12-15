@@ -19,6 +19,9 @@ def public_workflow(workflow: dict) -> dict:
     if review["stage"] not in ("clarification", "case_review", "cases_approved", "cases_rejected"):
         review["stage"] = "cases_approved" if review["approved_ids"] else "cases_rejected"
     review["plan_version_id"] = workflow.get("plan_version_id")
+    for field in ("evidence_summary", "clarification_meta", "tool_audit_log"):
+        if field in workflow:
+            review[field] = workflow[field]
     return review
 
 

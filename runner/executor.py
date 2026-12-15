@@ -167,7 +167,7 @@ def run_isolated_pytest(
     test_ids: list[str] | None = None,
     timeout_seconds: int = DEFAULT_EXECUTION_TIMEOUT_SECONDS,
 ) -> SandboxRunOutput:
-    """Execute approved Playwright tests inside an isolated `python -I -m pytest` subprocess."""
+    """Execute approved Playwright tests inside an isolated `python -E -P -X utf8 -m pytest` subprocess."""
     origin = _target_origin(target_url)
     workspace_dir = Path(tempfile.mkdtemp(prefix="wta_run_"))
     report_path = workspace_dir / "run_report.json"
@@ -180,9 +180,15 @@ def run_isolated_pytest(
             test_spec_filename=test_spec_filename,
             test_spec_code=test_spec_code,
         )
+        # -E ignores PYTHON* env vars, -P omits CWD from sys.path, and -X utf8 avoids
+        # Windows cp1252 failures on Playwright's Unicode assertion logs, while still
+        # allowing user site-packages so pytest/playwright load outside a virtualenv.
         command = [
             sys.executable,
-            "-I",
+            "-E",
+            "-P",
+            "-X",
+            "utf8",
             "-m",
             "pytest",
             spec_rel,
@@ -206,10 +212,12 @@ def run_isolated_pytest(
                 env=env,
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=timeout_seconds,
             )
             exit_code = completed.returncode
-            stdout, stderr = completed.stdout, completed.stderr
+            stdout, stderr = completed.stdout or "", completed.stderr or ""
         except subprocess.TimeoutExpired as expired:
             timed_out = True
             exit_code = -1

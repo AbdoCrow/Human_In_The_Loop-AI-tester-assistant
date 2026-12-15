@@ -14,6 +14,10 @@ STRICT MINIMAL-DIFF & INTENT-PRESERVATION RULES:
 - Keep `page_object_filename`, `test_spec_filename`, all untouched Page Object methods,
   all test function names, and EVERY `expect(...)` assertion and expected value in
   `test_spec_code` completely unchanged so original test intent is 100% preserved.
+- If `untrusted_page_observations.url` is non-empty and differs from the navigation URL
+  hardcoded in `test_spec_code` (for example `/v1/` moved to `/v2/`), update ONLY that
+  navigation URL constant or `open(...)` / `page.goto(...)` argument to match
+  `untrusted_page_observations.url`.
 - Allowed imports ONLY: `playwright.sync_api`, `pytest`, `re`, `typing`, plus the Page Object
   module in `test_spec_code`.
 - In `change_summary`, concisely list each updated property, its old vs. new locator, and

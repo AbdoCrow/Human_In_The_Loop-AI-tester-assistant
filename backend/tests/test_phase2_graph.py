@@ -351,3 +351,67 @@ class ScopedToolsStage7Tests(unittest.TestCase):
             coder.call("get_selected_elements")
         self.assertEqual(coder.hops_used, MAX_TOOL_HOPS)
         self.assertEqual(coder.audit_log[-1].status, "limit_exceeded")
+
+    def test_propose_maintenance_repair_matches_unchanged_by_locator_when_ids_shift(self):
+        """When an inserted v2 control reuses an old element_id, unchanged bindings keep their locator."""
+        from backend.app.agents.coder import propose_maintenance_repair
+        from backend.app.schemas.artifacts import CodeArtifactPayload
+        from backend.app.schemas.maintenance import CandidateEvidence, LocatorDiffItem
+
+        current = CodeArtifactPayload(
+            page_object_filename="pages/login_page.py",
+            page_object_code=(
+                "from playwright.sync_api import Page\n\n"
+                "class LoginPage:\n"
+                "    def __init__(self, page: Page) -> None:\n"
+                "        self.page = page\n"
+                '        self.email = self.page.locator("#email-input")\n'
+                '        self.status = self.page.locator("#status-message")\n'
+            ),
+            test_spec_filename="tests/test_login.py",
+            test_spec_code="def test_tc_001(page): pass\n",
+            element_bindings={"email": "E1", "status": "E2"},
+        )
+        rescan_elements = [
+            {"element_id": "E1", "label": 'textbox "Email"', "role": "textbox", "locator_strategy": {"kind": "css", "selector": "#account-email"}, "match_count": 1},
+            {"element_id": "E2", "label": 'button "Guest"', "role": "button", "locator_strategy": {"kind": "css", "selector": "#guest-btn"}, "match_count": 1},
+            {"element_id": "E3", "label": "status", "role": "status", "locator_strategy": {"kind": "css", "selector": "#status-message"}, "match_count": 1},
+        ]
+        confirmed = [
+            LocatorDiffItem(
+                baseline_element_id="E1",
+                pom_property_name="email",
+                old_label='textbox "Email"',
+                old_locator='self.page.locator("#email-input")',
+                affected_test_ids=["TC-001"],
+                status="locator_changed_clear",
+                recommended_candidate=CandidateEvidence(
+                    rescan_element_id="E1",
+                    label='textbox "Email"',
+                    role="textbox",
+                    locator_strategy={"kind": "css", "selector": "#account-email"},
+                    python_locator='self.page.locator("#account-email")',
+                    match_count=1,
+                    total_score=0.95,
+                ),
+            )
+        ]
+        captured: dict[str, object] = {}
+
+        async def fake_call_coder(**kwargs):
+            captured["payload"] = kwargs["prompt_payload"]
+            return current
+
+        with patch("backend.app.agents.coder._call_coder", side_effect=fake_call_coder):
+            asyncio.run(propose_maintenance_repair(
+                current_code=current,
+                confirmed_changes=confirmed,
+                rescan_elements=rescan_elements,
+                target_url="http://127.0.0.1:8765/v2/index.html",
+            ))
+
+        unchanged = captured["payload"]["unchanged_bindings"]
+        self.assertEqual(len(unchanged), 1)
+        self.assertEqual(unchanged[0]["pom_property_name"], "status")
+        self.assertEqual(unchanged[0]["rescan_element_id"], "E3")
+        self.assertIn("#status-message", unchanged[0]["python_locator"])

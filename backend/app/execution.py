@@ -116,8 +116,8 @@ async def execute_approved_code(
         passed_count=passed_count,
         failed_count=failed_count,
         total_count=len(cases),
-        stdout=output.stdout,
-        stderr=output.stderr,
+        stdout=output.stdout or "",
+        stderr=output.stderr or "",
         blocked_origins=blocked_origins,
         cases=cases,
     )
