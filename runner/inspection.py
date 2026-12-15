@@ -1,3 +1,4 @@
+import asyncio
 import base64
 import json
 from dataclasses import dataclass
@@ -330,6 +331,15 @@ async def read_viewport_state(page: Page) -> dict[str, object]:
     )
 
 
+async def _read_bounding_box(discovered: DiscoveredElement) -> dict[str, object]:
+    try:
+        # Reading a box does not scroll offscreen controls into view.
+        bounding_box = await discovered.locator.bounding_box(timeout=1_000)
+    except PlaywrightError:
+        bounding_box = None
+    return {**discovered.record, "bounding_box": bounding_box}
+
+
 async def capture_preview(
     page: Page,
     discovered_elements: list[DiscoveredElement],
@@ -337,16 +347,7 @@ async def capture_preview(
     # Screenshot capture waits for fonts, so measure only after fonts are ready too.
     await page.evaluate("() => document.fonts.ready")
     initial_viewport = await read_viewport_state(page)
-    elements = []
-
-    for discovered in discovered_elements:
-        try:
-            # Reading a box does not scroll offscreen controls into view.
-            bounding_box = await discovered.locator.bounding_box(timeout=1_000)
-        except PlaywrightError:
-            bounding_box = None
-
-        elements.append({**discovered.record, "bounding_box": bounding_box})
+    elements = list(await asyncio.gather(*(_read_bounding_box(d) for d in discovered_elements)))
 
     screenshot = await page.screenshot(scale="css", full_page=False)
     final_viewport = await read_viewport_state(page)
@@ -373,6 +374,7 @@ async def inspect_page(
     page: Page,
     url: str,
     element_ids: dict[str, str] | None = None,
+    discovered_out: list[DiscoveredElement] | None = None,
 ) -> dict[str, object]:
     inspected_url = validate_url(url)
     response = await page.goto(inspected_url, wait_until="load", timeout=30_000)
@@ -381,4 +383,6 @@ async def inspect_page(
         raise RuntimeError(f"The page returned HTTP {response.status}.")
 
     discovered_elements = await discover_elements(page, element_ids)
+    if discovered_out is not None:
+        discovered_out[:] = discovered_elements
     return await capture_preview(page, discovered_elements)

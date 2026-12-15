@@ -12,17 +12,17 @@ on:
         required: true
         default: "web-testing-assistant"
       model_provider:
-        description: "Free-tier cloud provider (groq, gemini, openrouter, qwen)"
+        description: "Free-tier cloud provider (qwen, groq, gemini, openrouter)"
         required: true
-        default: "groq"
+        default: "qwen"
       planner_model:
         description: "Planner agent model ID"
         required: true
-        default: "openai/gpt-oss-120b"
+        default: "qwen4-35b-a3b"
       coder_model:
         description: "Coder agent model ID"
         required: true
-        default: "openai/gpt-oss-120b"
+        default: "qwen4-35b-a3b"
 
 permissions:
   contents: read

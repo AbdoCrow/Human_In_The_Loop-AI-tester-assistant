@@ -44,6 +44,7 @@ _ENV_ALLOWLIST = frozenset({
     "DISPLAY",
     "XAUTHORITY",
     "PLAYWRIGHT_BROWSERS_PATH",
+    "WTA_CLOUD_CONTAINER",
 })
 
 # Defensive denylist applied even to allowlisted names.

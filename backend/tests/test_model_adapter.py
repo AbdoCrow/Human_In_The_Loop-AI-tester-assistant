@@ -422,3 +422,60 @@ class ModelAdapterStage1Tests(unittest.TestCase):
             )
         self.assertTrue(prepared.is_openai_compatible)
         self.assertEqual(prepared.payload["max_tokens"], DEFAULT_CODER_NUM_PREDICT)
+
+    def test_cloud_model_max_tokens_truncation_hint_and_watch_log_file(self):
+        import tempfile
+        from pathlib import Path
+
+        with tempfile.TemporaryDirectory() as tmp:
+            watch_file = Path(tmp) / "ai_activity.log"
+
+            def fake_truncated(_url: str, payload: dict, _headers=None):
+                self.assertEqual(payload["max_tokens"], 12000)
+                return 200, json.dumps({
+                    "model": "qwen4-35b-a3b",
+                    "choices": [{
+                        "finish_reason": "length",
+                        "message": {
+                            "role": "assistant",
+                            "reasoning_content": "Thinking step by step...",
+                            "content": "",
+                        },
+                    }],
+                    "usage": {
+                        "prompt_tokens": 500,
+                        "completion_tokens": 12000,
+                        "total_tokens": 12500,
+                        "completion_tokens_details": {"reasoning_tokens": 12000},
+                    },
+                })
+
+            env = {
+                "MODEL_PROVIDER": "qwen",
+                "DASHSCOPE_API_KEY": "sk-dashscope-secret-9999999999",
+                "MODEL_MAX_TOKENS": "12000",
+                "AI_WATCH_LOG_PATH": str(watch_file),
+            }
+            with patch.dict(os.environ, env, clear=True), patch(
+                "backend.app.model_adapter._send", side_effect=fake_truncated
+            ):
+                with self.assertRaisesRegex(ModelOutputError, "MODEL_MAX_TOKENS"):
+                    asyncio.run(
+                        call_model(
+                            "Generate code.",
+                            {"task": "demo", "api_key": "sk-dashscope-secret-9999999999"},
+                            SampleReply,
+                            lambda _r: None,
+                            lambda _u: None,
+                            agent_role="coder",
+                            purpose="coder_generate",
+                        )
+                    )
+
+            text = watch_file.read_text(encoding="utf-8")
+            self.assertIn("[1. REQUEST CONFIGURATION]", text)
+            self.assertIn("[3. INPUT SENT TO THE LLM (WHAT WE GAVE IT)]", text)
+            self.assertIn("[4. LLM INTERNAL REASONING / THINKING]", text)
+            self.assertIn("[5. OUTPUT RETURNED BY THE LLM (WHAT IT GAVE US BACK)]", text)
+            self.assertIn("Thinking step by step...", text)
+            self.assertNotIn("sk-dashscope-secret-9999999999", text)
