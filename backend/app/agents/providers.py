@@ -22,8 +22,8 @@ DEFAULT_OLLAMA_CHAT_URL = "http://127.0.0.1:11434/api/chat"
 DEFAULT_PLANNER_MODEL = "deepseek-r1:8b"
 DEFAULT_CODER_MODEL = "qwen3:8b"
 DEFAULT_NUM_CTX = 16384
-DEFAULT_PLANNER_NUM_PREDICT = 6144
-DEFAULT_CODER_NUM_PREDICT = 4096
+DEFAULT_PLANNER_NUM_PREDICT = 8192
+DEFAULT_CODER_NUM_PREDICT = 8192
 MIN_NUM_CTX = 2048
 
 LOCAL_HOSTS = frozenset({"127.0.0.1", "localhost", "::1"})
@@ -259,11 +259,12 @@ def _read_positive_int_env(name: str, default: int, *, minimum: int = 1) -> int:
 
 def _resolve_num_predict(agent_role: AgentRole, *, num_predict: int | None = None) -> int:
     default_predict = DEFAULT_CODER_NUM_PREDICT if agent_role == "coder" else DEFAULT_PLANNER_NUM_PREDICT
-    resolved_predict = (
-        num_predict
-        if num_predict is not None
-        else _read_positive_int_env("OLLAMA_NUM_PREDICT", default_predict, minimum=256)
-    )
+    if num_predict is not None:
+        resolved_predict = num_predict
+    elif (os.getenv("MODEL_MAX_TOKENS") or "").strip():
+        resolved_predict = _read_positive_int_env("MODEL_MAX_TOKENS", default_predict, minimum=256)
+    else:
+        resolved_predict = _read_positive_int_env("OLLAMA_NUM_PREDICT", default_predict, minimum=256)
     if resolved_predict < 256:
         raise OllamaError("num_predict must be at least 256.")
     return resolved_predict

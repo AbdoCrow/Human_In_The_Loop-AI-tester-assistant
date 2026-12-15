@@ -60,11 +60,11 @@ export default function InspectionPage({
         await onRefreshPreview()
       }
       if (!stopped) {
-        timer = setTimeout(updatePreview, 2_000)
+        timer = setTimeout(updatePreview, 8_000)
       }
     }
 
-    timer = setTimeout(updatePreview, 2_000)
+    timer = setTimeout(updatePreview, 8_000)
     return () => {
       stopped = true
       clearTimeout(timer)

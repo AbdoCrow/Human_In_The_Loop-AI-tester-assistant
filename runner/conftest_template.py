@@ -44,8 +44,16 @@ def _derive_test_id(name):
 def _sandbox_browser():
     # Visible window so a human reviewer can watch the approved run; slow_mo is optional.
     slow_mo = int(os.environ.get("WTA_SLOW_MO", "0") or "0")
+    launch_kwargs = {"headless": False, "slow_mo": slow_mo}
+    if os.environ.get("WTA_CLOUD_CONTAINER") == "1":
+        launch_kwargs["args"] = [
+            "--no-sandbox",
+            "--disable-setuid-sandbox",
+            "--disable-dev-shm-usage",
+            "--disable-gpu",
+        ]
     with sync_playwright() as playwright:
-        browser = playwright.chromium.launch(headless=False, slow_mo=slow_mo)
+        browser = playwright.chromium.launch(**launch_kwargs)
         try:
             yield browser
         finally:

@@ -3,7 +3,13 @@ import asyncio
 from playwright.async_api import Browser, BrowserContext, Page, Playwright, async_playwright
 from playwright.async_api import Error as PlaywrightError
 
-from runner.inspection import capture_preview, discover_elements, inspect_page, validate_url
+from runner.inspection import (
+    DiscoveredElement,
+    capture_preview,
+    discover_elements,
+    inspect_page,
+    validate_url,
+)
 
 
 class PreviewUnavailableError(RuntimeError):
@@ -19,6 +25,7 @@ class InspectionRunner:
         self._inspection_lock = asyncio.Lock()
         self._active_inspection_id: str | None = None
         self._element_ids: dict[str, str] = {}
+        self._discovered_elements: list[DiscoveredElement] = []
         self._last_view: dict[str, object] | None = None
 
     async def _get_page(self) -> Page:
@@ -50,8 +57,9 @@ class InspectionRunner:
             self._active_inspection_id = None
             page = await self._get_page()
             element_ids = {}
+            discovered: list[DiscoveredElement] = []
             try:
-                result = await inspect_page(page, inspected_url, element_ids)
+                result = await inspect_page(page, inspected_url, element_ids, discovered_out=discovered)
             except PlaywrightError:
                 # An error-page navigation can still be pending. Replace only our tab,
                 # retaining the Chromium context and leaving borrowed pages open.
@@ -64,6 +72,7 @@ class InspectionRunner:
                 raise
 
             self._element_ids = element_ids
+            self._discovered_elements = discovered
             self._last_view = result
             self._active_inspection_id = inspection_id
             return result
@@ -95,7 +104,18 @@ class InspectionRunner:
                 )
 
             element_ids = self._element_ids.copy()
-            discovered_elements = await discover_elements(page, element_ids)
+            # Fast path for scroll-only refreshes on the same page: reuse discovered
+            # locators and only re-measure live bounding boxes + capture screenshot.
+            can_reuse = (
+                bool(scroll_delta_x or scroll_delta_y)
+                and bool(self._discovered_elements)
+                and bool(self._last_view)
+                and self._last_view.get("url") == page.url
+            )
+            if can_reuse:
+                discovered_elements = self._discovered_elements
+            else:
+                discovered_elements = await discover_elements(page, element_ids)
             result = await capture_preview(page, discovered_elements)
             if self._last_view and self._last_view["url"] == result["url"]:
                 seen = {item["element_id"] for item in result["elements"]}
@@ -106,6 +126,7 @@ class InspectionRunner:
                 )
             self._last_view = result
             self._element_ids = element_ids
+            self._discovered_elements = discovered_elements
             return result
 
     async def close(self) -> None:
@@ -123,4 +144,5 @@ class InspectionRunner:
                 self._playwright = None
                 self._active_inspection_id = None
                 self._element_ids.clear()
+                self._discovered_elements.clear()
                 self._last_view = None
