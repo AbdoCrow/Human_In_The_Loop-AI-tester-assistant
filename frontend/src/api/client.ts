@@ -5,76 +5,46 @@ import type {
   AssistantUsage,
   AssistantWorkflow,
   BoundingBox,
+  ClarificationMeta,
   CreatedSession,
+  EvidenceSummary,
   Inspection,
   InspectionPreview,
   SessionSnapshot,
+  ToolAuditEntry,
 } from '../types'
+import {
+  isFiniteNumber,
+  isNonemptyString,
+  isRecord,
+  oneOf,
+  readCount,
+  readList,
+  readOptionalBoolean,
+  readOptionalNumber,
+  readOptionalText,
+  readStringList,
+  readText,
+} from '../validation/guards'
+import { ApiError } from './errors'
+
+// Re-exported so existing `import { ApiError } from '../api/client'` keeps working.
+export { ApiError }
 
 const apiBaseUrl = (import.meta.env.VITE_API_BASE_URL ?? '').trim().replace(/\/+$/, '')
 const requestTimeoutMs = 60_000
 const assistantTimeoutMs = 200_000
+
+/** Builds `/sessions/{sessionId}{suffix}` with the session ID URL-encoded. */
+export function sessionPath(sessionId: string, suffix = ''): string {
+  return `/sessions/${encodeURIComponent(sessionId)}${suffix}`
+}
 
 interface RequestOptions {
   method?: 'GET' | 'POST'
   body?: Record<string, unknown>
   signal?: AbortSignal
   timeoutMs?: number
-}
-
-export class ApiError extends Error {
-  constructor(message: string, public readonly status?: number) {
-    super(message)
-    this.name = 'ApiError'
-  }
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value)
-}
-
-function isNonemptyString(value: unknown): value is string {
-  return typeof value === 'string' && value.trim().length > 0
-}
-
-function isFiniteNumber(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value)
-}
-
-function readOptionalText(value: unknown, field: string): string | null {
-  if (value === undefined || value === null) {
-    return null
-  }
-
-  if (typeof value !== 'string') {
-    throw new ApiError(`The API returned an invalid ${field}.`)
-  }
-
-  return value
-}
-
-function readOptionalBoolean(value: unknown, field: string): boolean | null {
-  if (value === undefined || value === null) {
-    return null
-  }
-
-  if (typeof value !== 'boolean') {
-    throw new ApiError(`The API returned an invalid ${field}.`)
-  }
-
-  return value
-}
-
-function readOptionalNumber(value: unknown, field: string): number | null {
-  if (value === undefined || value === null) {
-    return null
-  }
-
-  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) {
-    throw new ApiError(`The API returned an invalid ${field}.`)
-  }
-
-  return value
 }
 
 function readOptionalElementIds(value: unknown): string[] | null {
@@ -164,7 +134,7 @@ function readErrorMessage(body: unknown, status: number): string {
   return `API request failed (${status}).`
 }
 
-async function requestJson(
+export async function requestJson(
   path: string,
   options: RequestOptions = {},
 ): Promise<unknown> {
@@ -384,7 +354,7 @@ export async function getSession(
   sessionId: string,
   signal?: AbortSignal,
 ): Promise<SessionSnapshot> {
-  const response = await requestJson(`/sessions/${encodeURIComponent(sessionId)}`, {
+  const response = await requestJson(sessionPath(sessionId), {
     signal,
   })
 
@@ -419,7 +389,7 @@ export async function requestAssistantReply(
   action: AssistantAction,
   signal?: AbortSignal,
 ): Promise<AssistantReply> {
-  const path = `/sessions/${encodeURIComponent(sessionId)}/assistant`
+  const path = sessionPath(sessionId, '/assistant')
   const body = { ...action }
 
   if (import.meta.env.DEV) {
@@ -466,7 +436,46 @@ function readWorkflow(value: unknown): AssistantWorkflow | null {
     !Array.isArray(value.cases) || !Array.isArray(value.approved_ids)) {
     throw new ApiError('The API returned an invalid review state.')
   }
-  return value as unknown as AssistantWorkflow
+  return {
+    ...(value as unknown as AssistantWorkflow),
+    evidence_summary: readEvidenceSummary(value.evidence_summary),
+    clarification_meta: readClarificationMeta(value.clarification_meta),
+    tool_audit_log: readToolAuditLog(value.tool_audit_log),
+  }
+}
+
+function readEvidenceSummary(value: unknown): EvidenceSummary | null {
+  if (value === undefined || value === null) return null
+  if (!isRecord(value)) throw new ApiError('The API returned an invalid evidence summary.')
+  return {
+    observed_facts: readStringList(value.observed_facts, 'observed facts'),
+    confirmed_business_rules: readStringList(value.confirmed_business_rules, 'confirmed rules'),
+    explicit_assumptions: readStringList(value.explicit_assumptions, 'assumptions'),
+  }
+}
+
+function readClarificationMeta(value: unknown): ClarificationMeta | null {
+  if (value === undefined || value === null) return null
+  if (!isRecord(value)) throw new ApiError('The API returned invalid clarification details.')
+  const type = value.missing_detail_type
+  return {
+    missing_detail_type: oneOf(type, ['expected_outcome', 'business_rule', 'test_data', 'scope'] as const)
+      ? type
+      : null,
+    relevant_element_ids: readStringList(value.relevant_element_ids, 'relevant element IDs'),
+  }
+}
+
+function readToolAuditLog(value: unknown): ToolAuditEntry[] {
+  return readList(value, 'tool audit log', (entry) => {
+    if (!isRecord(entry)) throw new ApiError('The API returned an invalid tool audit entry.')
+    return {
+      hop: readCount(entry.hop ?? 0, 'tool hop'),
+      agent_role: readText(entry.agent_role ?? '', 'tool agent role'),
+      tool_name: readText(entry.tool_name ?? '', 'tool name'),
+      status: readText(entry.status ?? '', 'tool status'),
+    }
+  })
 }
 
 export async function getAssistantWorkflow(
@@ -474,8 +483,7 @@ export async function getAssistantWorkflow(
   inspectionId: string,
   signal: AbortSignal,
 ): Promise<AssistantWorkflow | null> {
-  const path = '/sessions/' + encodeURIComponent(sessionId) + '/assistant?inspection_id=' +
-    encodeURIComponent(inspectionId)
+  const path = sessionPath(sessionId, '/assistant?inspection_id=' + encodeURIComponent(inspectionId))
   return readWorkflow(await requestJson(path, { signal }))
 }
 
@@ -488,7 +496,7 @@ export async function saveScope(
   },
   signal?: AbortSignal,
 ): Promise<void> {
-  const path = `/sessions/${encodeURIComponent(sessionId)}/scope`
+  const path = sessionPath(sessionId, '/scope')
 
   if (import.meta.env.DEV) {
     console.log('POST', `${apiBaseUrl}${path}`, {

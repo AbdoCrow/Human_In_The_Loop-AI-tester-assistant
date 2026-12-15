@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { AssistantWorkflow, ReviewAction, TestCase } from '../types'
+import type { AssistantWorkflow, EvidenceSummary, ReviewAction, TestCase } from '../types'
 
 interface Props {
   workflow: AssistantWorkflow
@@ -107,6 +107,31 @@ function CaseEditor({ test, disabled, onChange }: {
   )
 }
 
+const evidenceGroups: Array<{ key: keyof EvidenceSummary; label: string; tone: string; hint: string }> = [
+  { key: 'observed_facts', label: 'Observed facts', tone: 'success', hint: 'Seen on the inspected page.' },
+  { key: 'confirmed_business_rules', label: 'Confirmed rules', tone: 'info', hint: 'Stated by you.' },
+  { key: 'explicit_assumptions', label: 'Assumptions', tone: 'warning', hint: 'Not confirmed: check these.' },
+]
+
+/** Separates what the AI saw, what you confirmed, and what it assumed. */
+function EvidencePanel({ evidence }: { evidence: EvidenceSummary }) {
+  const groups = evidenceGroups.filter((group) => evidence[group.key].length > 0)
+  if (groups.length === 0) return null
+  return (
+    <section className="evidence-panel" aria-label="Evidence behind these test cases">
+      {groups.map((group) => (
+        <div key={group.key} className="evidence-group">
+          <span className={`status-badge tone-${group.tone}`}>
+            {group.label} · {evidence[group.key].length}
+          </span>
+          <span className="muted-note">{group.hint}</span>
+          <ul>{evidence[group.key].map((item, index) => <li key={index}>{item}</li>)}</ul>
+        </div>
+      ))}
+    </section>
+  )
+}
+
 export function TestCaseReview({ workflow, disabled, onAction, onRegenerate }: Props) {
   const [drafts, setDrafts] = useState(workflow.cases)
   const [rejected, setRejected] = useState<string[]>([])
@@ -137,12 +162,17 @@ export function TestCaseReview({ workflow, disabled, onAction, onRegenerate }: P
         <h2>Test cases</h2>
         <button type="button" className="button button-secondary button-small" onClick={exportMarkdown}>Export Markdown</button>
       </div>
+      {workflow.evidence_summary && <EvidencePanel evidence={workflow.evidence_summary} />}
       {drafts.map((test) => (
-        <article key={test.test_id} className="test-case">
+        <article key={test.test_id}
+          className={`test-case${statusFor(test.test_id) === 'Rejected' ? ' is-rejected' : ''}`}>
           <CaseDetails test={test} status={statusFor(test.test_id)} />
           {inReview && (
             <>
-              <button type="button" className="text-button" disabled={disabled}
+              <button type="button"
+                className={`button button-small ${rejected.includes(test.test_id) ? 'button-secondary' : 'button-reject'}`}
+                disabled={disabled}
+                aria-pressed={rejected.includes(test.test_id)}
                 onClick={() => setRejected((ids) => ids.includes(test.test_id)
                   ? ids.filter((id) => id !== test.test_id) : [...ids, test.test_id])}
               >

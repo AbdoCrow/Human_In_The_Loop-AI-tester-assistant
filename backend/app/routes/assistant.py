@@ -1,24 +1,72 @@
 import asyncio
 import json
-from weakref import WeakValueDictionary
-
+from backend.app.routes.common import session_lock
 from fastapi import APIRouter, HTTPException, Request
 
 from backend.app.model_adapter import ModelOutputError, OllamaError
 from backend.app.routes.sessions import require_session
 from backend.app.schemas.workflow import WorkflowRequest
 from backend.app.workflow import WorkflowConflict, assistant_graph
+from backend.app.persistence import SessionRepository
+from backend.app.versioning import build_test_plan_content, render_canonical_text
 
 
 router = APIRouter()
-session_locks: WeakValueDictionary[str, asyncio.Lock] = WeakValueDictionary()
 
 
 def public_workflow(workflow: dict) -> dict:
     review = {key: workflow[key] for key in ("stage", "revision", "inspection_id", "cases", "approved_ids")}
     if review["stage"] not in ("clarification", "case_review", "cases_approved", "cases_rejected"):
         review["stage"] = "cases_approved" if review["approved_ids"] else "cases_rejected"
+    review["plan_version_id"] = workflow.get("plan_version_id")
+    for field in ("evidence_summary", "clarification_meta", "tool_audit_log"):
+        if field in workflow:
+            review[field] = workflow[field]
     return review
+
+
+
+def plan_source_action(stored: dict, payload: WorkflowRequest) -> str:
+    """`human_edit` if the tester changed any case while approving, else `ai_generated`."""
+    drafted = {case["test_id"]: case for case in stored.get("cases") or []}
+    for case in payload.approved_cases:
+        approved = case.model_dump()
+        original = drafted.get(case.test_id) or {}
+        if approved != {key: original.get(key) for key in approved}:
+            return "human_edit"
+    return "ai_generated"
+
+
+def version_approved_plan(
+    repository: SessionRepository,
+    session_id: str,
+    inspection_id: str,
+    workflow: dict,
+    source_action: str,
+) -> str:
+    """Freeze evidence and save the approved cases as an immutable, approved test plan."""
+    content = build_test_plan_content(workflow)
+    snapshot = repository.freeze_snapshot(session_id, inspection_id)
+    # Same goal on the same page -> next plan version of that suite;
+    # a new goal starts its own suite with its own numbering and history.
+    suite = repository.get_or_create_test_suite(
+        session_id, url=content.get("url"), testing_goal=content.get("testing_goal"),
+    )
+    head = repository.get_head_artifact_version(session_id, "test_plan", suite.suite_id)
+    version = repository.create_artifact_version(
+        session_id,
+        suite_id=suite.suite_id,
+        artifact_type="test_plan",
+        inspection_id=inspection_id,
+        snapshot_id=snapshot.snapshot_id,
+        source_action=source_action,
+        content=content,
+        canonical_text=render_canonical_text("test_plan", content),
+        # The tester's approval of the cases *is* this version's approval.
+        approval_status="approved",
+        parent_version_id=head.version_id if head else None,
+    )
+    return version.version_id
 
 
 def selected_context(session, inspection) -> dict:
@@ -68,7 +116,7 @@ async def get_workflow(session_id: str, inspection_id: str, request: Request):
 
 @router.post("/sessions/{session_id}/assistant")
 async def update_workflow(session_id: str, payload: WorkflowRequest, request: Request):
-    lock = session_locks.setdefault(session_id, asyncio.Lock())
+    lock = session_lock(session_id)
     async with lock:
         session = require_session(request, session_id)
         inspection = next(
@@ -106,6 +154,15 @@ async def update_workflow(session_id: str, payload: WorkflowRequest, request: Re
         workflow = result["workflow"]
         workflow["revision"] = stored.get("revision", 0) + 1
         workflow["inspection_id"] = inspection.inspection_id
+        if payload.action == "approve_cases" and workflow["stage"] == "cases_approved":
+            # Version first: if this fails the workflow stays in case_review and can be retried.
+            workflow["plan_version_id"] = version_approved_plan(
+                repository,
+                session_id,
+                inspection.inspection_id,
+                workflow,
+                plan_source_action(stored, payload),
+            )
         repository.save_workflow(session_id, inspection.inspection_id, workflow)
         stage = workflow["stage"]
         usage = workflow.get("usage") or {}
@@ -124,6 +181,7 @@ async def update_workflow(session_id: str, payload: WorkflowRequest, request: Re
         )
         return {
             "status": status, "content": workflow["content"], "workflow": public_workflow(workflow),
+            "plan_version_id": workflow.get("plan_version_id"),
             "model": usage.get("model"), "input_tokens": usage.get("prompt_tokens"),
             "output_tokens": usage.get("completion_tokens"), "total_tokens": usage.get("total_tokens"),
             "response_time_seconds": usage["response_time_ms"] / 1000 if usage else None,

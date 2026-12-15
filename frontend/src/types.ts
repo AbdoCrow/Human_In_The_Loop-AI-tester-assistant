@@ -77,12 +77,36 @@ export interface TestCase {
 
 export type WorkflowStage = 'clarification' | 'case_review' | 'cases_approved' | 'cases_rejected'
 
+/** Member 1's grounded evidence, separated by how certain it is. */
+export interface EvidenceSummary {
+  observed_facts: string[]
+  confirmed_business_rules: string[]
+  explicit_assumptions: string[]
+}
+
+export interface ClarificationMeta {
+  missing_detail_type: 'expected_outcome' | 'business_rule' | 'test_data' | 'scope' | null
+  relevant_element_ids: string[]
+}
+
+export interface ToolAuditEntry {
+  hop: number
+  agent_role: string
+  tool_name: string
+  status: string
+}
+
 export interface AssistantWorkflow {
   stage: WorkflowStage
   revision: number
   inspection_id: string
   cases: TestCase[]
   approved_ids: string[]
+  // Shown once the backend's `public_workflow()` exposes them (Member 3);
+  // until then they are absent and the UI hides them.
+  evidence_summary?: EvidenceSummary | null
+  clarification_meta?: ClarificationMeta | null
+  tool_audit_log?: ToolAuditEntry[]
 }
 
 export type ReviewAction = 'approve_cases'

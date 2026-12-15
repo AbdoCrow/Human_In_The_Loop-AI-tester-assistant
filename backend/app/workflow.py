@@ -78,6 +78,7 @@ def usage_saver(state: GraphState):
         state["repository"].add_model_call(
             state["session_id"], usage, context["inspection_id"],
             [element["element_id"] for element in context["elements"]], "test_cases",
+            agent_role="planner",
         )
 
     return save
