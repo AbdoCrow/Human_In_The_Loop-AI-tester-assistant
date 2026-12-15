@@ -1,0 +1,81 @@
+name: Deploy to Google Cloud Run
+
+on:
+  workflow_dispatch:
+    inputs:
+      region:
+        description: "Google Cloud Run region (us-central1 stays in Tier 1 free quota)"
+        required: true
+        default: "us-central1"
+      service_name:
+        description: "Cloud Run service name"
+        required: true
+        default: "web-testing-assistant"
+      model_provider:
+        description: "Free-tier cloud provider (groq, gemini, openrouter, qwen)"
+        required: true
+        default: "groq"
+      planner_model:
+        description: "Planner agent model ID"
+        required: true
+        default: "openai/gpt-oss-120b"
+      coder_model:
+        description: "Coder agent model ID"
+        required: true
+        default: "openai/gpt-oss-120b"
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  deploy:
+    name: Build & Deploy Container to Cloud Run
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Authenticate to Google Cloud (Workload Identity Federation)
+        uses: google-github-actions/auth@v2
+        with:
+          workload_identity_provider: ${{ secrets.GCP_WIF_PROVIDER }}
+          service_account: ${{ secrets.GCP_SERVICE_ACCOUNT }}
+
+      - name: Set up Cloud SDK
+        uses: google-github-actions/setup-gcloud@v2
+
+      - name: Build and push Docker image via Artifact Registry
+        env:
+          PROJECT_ID: ${{ secrets.GCP_PROJECT_ID }}
+          REGION: ${{ inputs.region }}
+          SERVICE: ${{ inputs.service_name }}
+        run: |
+          IMAGE="${REGION}-docker.pkg.dev/${PROJECT_ID}/wta/${SERVICE}:${GITHUB_SHA}"
+          gcloud builds submit --tag "$IMAGE" .
+          echo "IMAGE=$IMAGE" >> "$GITHUB_ENV"
+
+      - name: Deploy to Google Cloud Run (Gen 2, scale-to-zero, max 1 instance)
+        id: deploy
+        uses: google-github-actions/deploy-cloudrun@v2
+        with:
+          service: ${{ inputs.service_name }}
+          region: ${{ inputs.region }}
+          image: ${{ env.IMAGE }}
+          flags: >-
+            --execution-environment=gen2
+            --memory=2Gi
+            --cpu=2
+            --min-instances=0
+            --max-instances=1
+            --concurrency=5
+            --timeout=300
+            --allow-unauthenticated
+            --set-env-vars=MODEL_PROVIDER=${{ inputs.model_provider }},PLANNER_MODEL=${{ inputs.planner_model }},CODER_MODEL=${{ inputs.coder_model }},WTA_CLOUD_CONTAINER=1,DATABASE_PATH=/tmp/web_testing_assistant.db
+            --set-secrets=MODEL_API_KEY=wta-model-api-key:latest
+
+      - name: Verify live /healthz endpoint
+        run: |
+          echo "Deployed URL: ${{ steps.deploy.outputs.url }}"
+          curl -sf "${{ steps.deploy.outputs.url }}/healthz"
+          echo ""
