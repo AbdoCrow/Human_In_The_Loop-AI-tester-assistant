@@ -3,12 +3,14 @@ import { AssistantResponse } from '../components/AssistantResponse'
 import { EmptyState } from '../components/EmptyState'
 import { Icon } from '../components/Icon'
 import { NextStepCallout } from '../components/NextStepCallout'
+import { SavedTestPlans } from '../components/SavedTestPlans'
 import { TestingGoalInput } from '../components/TestingGoalInput'
 import { TestCaseReview } from '../components/TestCaseReview'
 import type { AssistantMessage, AssistantWorkflow, Inspection, ReviewAction, TestCase } from '../types'
 import { getElementId, getElementLabel } from '../utils/inspection'
 
 interface TestingGoalPageProps {
+  sessionId: string | null
   inspection: Inspection
   selectedElementIds: string[]
   goal: string
@@ -25,6 +27,7 @@ interface TestingGoalPageProps {
   onAnalyze: () => Promise<void>
   onSend: () => Promise<void>
   onReviewAction: (action: ReviewAction, cases?: TestCase[]) => Promise<void>
+  onLoadPlan: (planVersionId: string) => Promise<void>
   onToggleElement: (elementId: string) => void
   onBack: () => void
   /** Opens Code review once test cases are approved. */
@@ -32,6 +35,7 @@ interface TestingGoalPageProps {
 }
 
 export default function TestingGoalPage({
+  sessionId,
   inspection,
   selectedElementIds,
   goal,
@@ -48,6 +52,7 @@ export default function TestingGoalPage({
   onAnalyze,
   onSend,
   onReviewAction,
+  onLoadPlan,
   onToggleElement,
   onBack,
   onContinue,
@@ -168,6 +173,15 @@ export default function TestingGoalPage({
       {!!workflow?.cases.length && (
         <TestCaseReview key={workflow.revision} workflow={workflow}
           onAction={onReviewAction} onRegenerate={onAnalyze} disabled={!canAnalyze} />
+      )}
+
+      {hasSession && sessionId && (
+        <SavedTestPlans
+          sessionId={sessionId}
+          refreshKey={workflow?.revision ?? 0}
+          disabled={isBusy}
+          onLoad={onLoadPlan}
+        />
       )}
 
       {casesApproved && (

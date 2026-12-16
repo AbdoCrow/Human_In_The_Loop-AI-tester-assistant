@@ -262,6 +262,54 @@ export function useAssistant({
     }
   }
 
+  /**
+   * Brings a saved test plan back into review. The backend switches the session to
+   * the plan's page, elements and goal, so this works from any page. Resolves to
+   * true when the caller should reload the session to follow that switch.
+   */
+  async function loadPlan(planVersionId: string): Promise<boolean> {
+    if (!sessionId || isWorkspaceBusy || activeRequest.current) {
+      return false
+    }
+    const errorContextId = inspectionId ?? ''
+    const controller = new AbortController()
+    activeRequest.current = controller
+    setPendingRequest({ inspectionId: errorContextId, kind: 'load_plan' })
+    setRequestError(null)
+
+    try {
+      const response = await requestAssistantReply(sessionId, {
+        action: 'load_plan',
+        plan_version_id: planVersionId,
+      }, controller.signal)
+      if (controller.signal.aborted || !response.workflow) {
+        return false
+      }
+      const loaded = response.workflow
+      if (loaded.testing_goal) {
+        const loadedGoal = loaded.testing_goal
+        setGoals((previous) => new Map(previous).set(loaded.inspection_id, loadedGoal))
+      }
+      setWorkflow(loaded)
+      return true
+    } catch (requestFailure) {
+      if (!controller.signal.aborted) {
+        setRequestError({
+          inspectionId: errorContextId,
+          message: requestFailure instanceof Error
+            ? requestFailure.message
+            : 'Could not load the saved test plan.',
+        })
+      }
+      return false
+    } finally {
+      if (activeRequest.current === controller) {
+        activeRequest.current = null
+        setPendingRequest(null)
+      }
+    }
+  }
+
   return {
     goal,
     draftMessage,
@@ -278,6 +326,7 @@ export function useAssistant({
     setGoal,
     setDraftMessage,
     analyzeSelection: () => submit('design'),
+    loadPlan,
     sendMessage: () => submit('clarify'),
   }
 }

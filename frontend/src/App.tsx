@@ -308,6 +308,7 @@ function App() {
 
           {currentPage === 'goal' && activeInspection && (
             <TestingGoalPage
+              sessionId={sessionId}
               inspection={activeInspection}
               selectedElementIds={selectedElementIds}
               goal={assistant.goal}
@@ -324,6 +325,12 @@ function App() {
               onAnalyze={assistant.analyzeSelection}
               onSend={assistant.sendMessage}
               onReviewAction={assistant.workflowAction}
+              onLoadPlan={async (planVersionId) => {
+                // Follow the switch to the plan's page, elements and goal.
+                if (await assistant.loadPlan(planVersionId)) {
+                  await loadSavedSession()
+                }
+              }}
               onToggleElement={toggleElement}
               onBack={() => navigateToPage('inspect')}
               onContinue={() => navigateToPage('code')}

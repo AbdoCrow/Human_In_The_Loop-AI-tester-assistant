@@ -119,7 +119,12 @@ export default function CodeReviewPage({ sessionId, suiteId, onNavigate }: CodeR
     setRevision((value) => value + 1)
   }
 
-  const handleGenerate = () => perform(async () => {
+  const handleGenerate = () => {
+    if (editDraft && !window.confirm('Generating new code discards your unsaved edit. Continue?')) return
+    return generateFromPlan()
+  }
+
+  const generateFromPlan = () => perform(async () => {
     const planList = await listArtifactVersions(sessionId!, 'test_plan', suiteId)
     const approvedPlan = [...planList].reverse().find((plan) => plan.approval_status === 'approved')
     if (!approvedPlan) {
@@ -180,7 +185,14 @@ export default function CodeReviewPage({ sessionId, suiteId, onNavigate }: CodeR
         <p>Review the generated Playwright page object and tests, then approve one exact version to run.</p>
       </div>
 
-      {actionError && <div className="inline-alert is-error" role="alert">{actionError}</div>}
+      {actionError && (
+        <div className="inline-alert is-error" role="alert">
+          {actionError}
+          <button type="button" className="button button-secondary button-small" onClick={() => onNavigate('goal')}>
+            <Icon name="arrow-left" size={15} /> Edit test cases
+          </button>
+        </div>
+      )}
       {notice && (
         <div className="inline-alert is-success" role="status">
           {notice}
@@ -199,7 +211,12 @@ export default function CodeReviewPage({ sessionId, suiteId, onNavigate }: CodeR
       ) : versions.error ? (
         <div className="panel phase2-panel">
           <div className="inline-alert is-error" role="alert">{versions.error}</div>
-          <button type="button" className="button button-secondary" onClick={versions.reload}>Retry</button>
+          <div className="centered-actions">
+            <button type="button" className="button button-secondary" onClick={versions.reload}>Retry</button>
+            <button type="button" className="button button-primary" disabled={isBusy} onClick={() => void handleGenerate()}>
+              <Icon name="sparkles" size={17} /> Generate code
+            </button>
+          </div>
         </div>
       ) : versionList.length === 0 ? (
         <div className="panel phase2-panel">
@@ -212,6 +229,9 @@ export default function CodeReviewPage({ sessionId, suiteId, onNavigate }: CodeR
             <button type="button" className="button button-primary" disabled={isBusy} onClick={() => void handleGenerate()}>
               {isBusy ? <span className="loading-spinner" aria-hidden="true" /> : <Icon name="sparkles" size={17} />}
               {isBusy ? 'Generating code…' : 'Generate code'}
+            </button>
+            <button type="button" className="button button-secondary" disabled={isBusy} onClick={() => onNavigate('goal')}>
+              <Icon name="arrow-left" size={17} /> Edit test cases
             </button>
           </div>
         </div>
@@ -273,7 +293,10 @@ export default function CodeReviewPage({ sessionId, suiteId, onNavigate }: CodeR
               {detail.isLoading && !version ? (
                 <div className="request-loading" role="status"><span className="loading-spinner" aria-hidden="true" />Loading v{currentNumber}…</div>
               ) : detail.error ? (
-                <div className="inline-alert is-error" role="alert">{detail.error}</div>
+                <div className="inline-alert is-error" role="alert">
+                  {detail.error}
+                  <button type="button" className="button button-secondary button-small" onClick={detail.reload}>Retry</button>
+                </div>
               ) : !version ? null : tab === 'diff' ? (
                 diff.isLoading ? (
                   <div className="request-loading" role="status"><span className="loading-spinner" aria-hidden="true" />Comparing versions…</div>
@@ -336,23 +359,31 @@ export default function CodeReviewPage({ sessionId, suiteId, onNavigate }: CodeR
           </div>
 
           <div className="code-side">
-            {approvedPlan && (
-              <section className="panel phase2-panel" aria-labelledby="regenerate-title">
-                <h2 id="regenerate-title">Generate from the test plan</h2>
-                <p className="muted-note">
-                  Latest approved plan: <strong>v{approvedPlan.version_number}</strong>.
-                  {builtFromPlan && ` The code you are viewing was built from plan v${builtFromPlan.version_number}.`}
-                </p>
-                <button
-                  type="button"
-                  className="button button-secondary"
-                  disabled={isBusy || Boolean(editDraft)}
-                  onClick={() => void handleGenerate()}
-                >
-                  <Icon name="sparkles" size={16} /> Generate from plan v{approvedPlan.version_number}
+            <section className="panel phase2-panel" aria-labelledby="regenerate-title">
+              <h2 id="regenerate-title">Generate from the test plan</h2>
+              <p className="muted-note">
+                {approvedPlan
+                  ? <>Latest approved plan: <strong>v{approvedPlan.version_number}</strong>.</>
+                  : 'No approved test plan yet.'}
+                {builtFromPlan && ` The code you are viewing was built from plan v${builtFromPlan.version_number}.`}
+                {' '}To fix the test cases themselves, reopen them in Design and approve them again.
+              </p>
+              <div className="code-actions">
+                {approvedPlan && (
+                  <button
+                    type="button"
+                    className="button button-secondary"
+                    disabled={isBusy}
+                    onClick={() => void handleGenerate()}
+                  >
+                    <Icon name="sparkles" size={16} /> Generate from plan v{approvedPlan.version_number}
+                  </button>
+                )}
+                <button type="button" className="button button-secondary" onClick={() => onNavigate('goal')}>
+                  <Icon name="arrow-left" size={16} /> Edit test cases
                 </button>
-              </section>
-            )}
+              </div>
+            </section>
 
             <section className="panel phase2-panel" aria-labelledby="validation-title">
               <h2 id="validation-title">Validation checklist</h2>

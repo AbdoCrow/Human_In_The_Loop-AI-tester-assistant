@@ -1377,6 +1377,20 @@ textarea:disabled {
   overflow-wrap: anywhere;
 }
 
+.saved-plans {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin-top: 18px;
+  padding: 16px;
+  min-width: 0;
+}
+
+.saved-plans .panel-heading,
+.saved-plans .version-picker {
+  justify-self: stretch;
+}
+
 .test-case-review {
   display: grid;
   gap: 16px;

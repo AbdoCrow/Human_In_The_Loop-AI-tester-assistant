@@ -102,6 +102,8 @@ export interface AssistantWorkflow {
   inspection_id: string
   cases: TestCase[]
   approved_ids: string[]
+  /** The goal these cases were designed for. */
+  testing_goal?: string | null
   // Shown once the backend's `public_workflow()` exposes them (Member 3);
   // until then they are absent and the UI hides them.
   evidence_summary?: EvidenceSummary | null
@@ -109,10 +111,12 @@ export interface AssistantWorkflow {
   tool_audit_log?: ToolAuditEntry[]
 }
 
-export type ReviewAction = 'approve_cases'
+export type ReviewAction = 'approve_cases' | 'reopen_cases'
 export interface AssistantAction {
-  action: 'design' | 'clarify' | ReviewAction
+  action: 'design' | 'clarify' | 'load_plan' | ReviewAction
   revision?: number
+  /** Only for `load_plan`. */
+  plan_version_id?: string
   additional_requirements?: string
   approved_cases?: TestCase[]
 }

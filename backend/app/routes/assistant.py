@@ -19,6 +19,7 @@ def public_workflow(workflow: dict) -> dict:
     if review["stage"] not in ("clarification", "case_review", "cases_approved", "cases_rejected"):
         review["stage"] = "cases_approved" if review["approved_ids"] else "cases_rejected"
     review["plan_version_id"] = workflow.get("plan_version_id")
+    review["testing_goal"] = (workflow.get("context") or {}).get("testing_goal")
     for field in ("evidence_summary", "clarification_meta", "tool_audit_log"):
         if field in workflow:
             review[field] = workflow[field]
@@ -67,6 +68,41 @@ def version_approved_plan(
         parent_version_id=head.version_id if head else None,
     )
     return version.version_id
+
+
+def switch_to_plan_scope(repository: SessionRepository, session, plan_version_id: str | None):
+    """Point the session at a saved plan's page, elements and goal so it can be edited there."""
+    if not plan_version_id:
+        raise HTTPException(422, detail="Choose a saved test plan version to load.")
+    plan = repository.get_artifact_version_by_id(session.session_id, plan_version_id)
+    if plan is None or plan.artifact_type != "test_plan":
+        raise HTTPException(422, detail="That test plan version was not found in this session.")
+
+    url = plan.content.get("url")
+    # Its own inspection if still there, else the newest inspection of the same page.
+    inspection = next(
+        (item for item in session.inspections if item.inspection_id == plan.inspection_id), None,
+    ) or next((item for item in reversed(session.inspections) if item.url == url), None)
+    if inspection is None:
+        raise HTTPException(409, detail=(
+            f"The page of test plan v{plan.version_number} ({url}) is no longer in this session. "
+            "Inspect it again, then load the plan."
+        ))
+
+    element_ids = [str(item) for item in plan.content.get("element_ids") or []]
+    available = {element.element_id for element in inspection.elements}
+    missing = [element_id for element_id in element_ids if element_id not in available]
+    if missing:
+        raise HTTPException(409, detail=(
+            f"Elements {', '.join(missing)} of test plan v{plan.version_number} are not on the "
+            f"inspected page {url} any more. Inspect it again, then load the plan."
+        ))
+
+    repository.update_session_state(
+        session.session_id, inspection.inspection_id, element_ids,
+        plan.content.get("testing_goal") or session.testing_goal,
+    )
+    return repository.get_session(session.session_id)
 
 
 def selected_context(session, inspection) -> dict:
@@ -119,6 +155,10 @@ async def update_workflow(session_id: str, payload: WorkflowRequest, request: Re
     lock = session_lock(session_id)
     async with lock:
         session = require_session(request, session_id)
+        if payload.action == "load_plan":
+            session = switch_to_plan_scope(
+                request.app.state.repository, session, payload.plan_version_id,
+            )
         inspection = next(
             (item for item in session.inspections if item.inspection_id == session.inspection_id),
             None,

@@ -7,6 +7,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 
+from fastapi import HTTPException
+
 from backend.app.persistence import SessionRepository
 from backend.app.routes.assistant import selected_context, update_workflow
 from backend.app.schemas.inspection import InspectionResponse
@@ -124,6 +126,82 @@ class PlanVersioningRouteTests(unittest.TestCase):
         plan = self.repo.get_artifact_version_by_id("s1", response["plan_version_id"])
         self.assertEqual(plan.source_action, "human_edit")
         self.assertEqual(plan.content["test_cases"][0]["title"], "Valid login with demo user")
+
+    def test_approved_cases_can_be_reopened_edited_and_reapproved(self):
+        self.seed_case_review(revision=1)
+        first = self.approve(1, [CASE])
+
+        reopened = asyncio.run(update_workflow(
+            "s1", WorkflowRequest(action="reopen_cases", revision=2), self.request,
+        ))
+        self.assertEqual(reopened["workflow"]["stage"], "case_review")
+        self.assertEqual(reopened["workflow"]["cases"][0]["test_id"], "TC-001")
+        self.assertEqual(reopened["workflow"]["approved_ids"], ["TC-001"])
+
+        edited = {**CASE, "title": "Valid login, edited after reopening"}
+        second = self.approve(3, [edited])
+        self.assertNotEqual(second["plan_version_id"], first["plan_version_id"])
+        plan = self.repo.get_artifact_version_by_id("s1", second["plan_version_id"])
+        self.assertEqual(plan.version_number, 2)
+        self.assertEqual(plan.source_action, "human_edit")
+
+    def test_saved_plan_can_be_loaded_back_for_editing(self):
+        self.seed_case_review(revision=1)
+        first = self.approve(1, [CASE])
+        # A later regeneration replaces the drafts; the saved plan is still loadable.
+        self.seed_case_review(revision=2)
+
+        loaded = asyncio.run(update_workflow("s1", WorkflowRequest(
+            action="load_plan", revision=2, plan_version_id=first["plan_version_id"],
+        ), self.request))
+        self.assertEqual(loaded["workflow"]["stage"], "case_review")
+        self.assertEqual(loaded["workflow"]["approved_ids"], ["TC-001"])
+        self.assertEqual(loaded["workflow"]["cases"][0]["title"], CASE["title"])
+
+        edited = {**CASE, "title": "Edited from the saved plan"}
+        second = self.approve(3, [edited])
+        plan = self.repo.get_artifact_version_by_id("s1", second["plan_version_id"])
+        self.assertEqual(plan.version_number, 2)
+        self.assertEqual(plan.content["test_cases"][0]["title"], "Edited from the saved plan")
+
+    def test_loading_a_plan_from_another_page_switches_the_session_there(self):
+        self.seed_case_review(revision=1)
+        first = self.approve(1, [CASE])
+        # The tester moves on to a different website with a different goal.
+        other = make_inspection().model_copy(update={
+            "inspection_id": "i2", "url": "http://localhost:5500/",
+        })
+        self.repo.add_inspection("s1", other)
+        self.repo.update_session_state("s1", "i2", [], None)
+
+        loaded = asyncio.run(update_workflow("s1", WorkflowRequest(
+            action="load_plan", plan_version_id=first["plan_version_id"],
+        ), self.request))
+
+        self.assertEqual(loaded["workflow"]["inspection_id"], "i1")
+        self.assertEqual(loaded["workflow"]["testing_goal"], "Login works")
+        self.assertEqual(loaded["workflow"]["cases"][0]["title"], CASE["title"])
+        session = self.repo.get_session("s1")
+        self.assertEqual(
+            (session.inspection_id, session.selected_element_ids, session.testing_goal),
+            ("i1", ["E1"], "Login works"),
+        )
+
+    def test_loading_an_unknown_plan_is_rejected(self):
+        self.seed_case_review(revision=1)
+        with self.assertRaises(HTTPException) as caught:
+            asyncio.run(update_workflow("s1", WorkflowRequest(
+                action="load_plan", revision=1, plan_version_id="missing",
+            ), self.request))
+        self.assertEqual(caught.exception.status_code, 422)
+
+    def test_reopen_needs_a_decided_review(self):
+        self.seed_case_review(revision=1)
+        with self.assertRaises(HTTPException) as caught:
+            asyncio.run(update_workflow(
+                "s1", WorkflowRequest(action="reopen_cases", revision=1), self.request,
+            ))
+        self.assertEqual(caught.exception.status_code, 409)
 
     def test_rejecting_all_cases_creates_no_version(self):
         self.seed_case_review(revision=1)

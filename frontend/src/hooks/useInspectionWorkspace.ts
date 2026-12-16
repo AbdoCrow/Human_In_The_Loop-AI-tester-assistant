@@ -5,9 +5,12 @@ import { findElementById, getElementId } from '../utils/inspection'
 
 const sessionStorageKey = 'web-testing-assistant.session-id'
 
+// Kept in localStorage (not sessionStorage) so closing the tab or restarting the
+// servers reopens the last session and its history instead of starting empty.
 function readStoredSessionId(): string | null {
   try {
-    return window.sessionStorage.getItem(sessionStorageKey) || null
+    return window.localStorage.getItem(sessionStorageKey) ||
+      window.sessionStorage.getItem(sessionStorageKey) || null
   } catch {
     return null
   }
@@ -16,10 +19,11 @@ function readStoredSessionId(): string | null {
 function storeSessionId(sessionId: string | null) {
   try {
     if (sessionId) {
-      window.sessionStorage.setItem(sessionStorageKey, sessionId)
+      window.localStorage.setItem(sessionStorageKey, sessionId)
     } else {
-      window.sessionStorage.removeItem(sessionStorageKey)
+      window.localStorage.removeItem(sessionStorageKey)
     }
+    window.sessionStorage.removeItem(sessionStorageKey)
   } catch {
     // The current session can still be used when browser storage is unavailable.
   }

@@ -7,7 +7,7 @@ from langgraph.graph import END, START, StateGraph
 from backend.app.agents.tools import ScopedToolDispatcher, ToolContext
 from backend.app.model_adapter import call_model, fence_untrusted_observations
 from backend.app.persistence import SessionRepository
-from backend.app.schemas.workflow import CaseDrafts, Clarification, DesignReply, WorkflowRequest
+from backend.app.schemas.workflow import CaseDrafts, Clarification, DesignReply, TestCase, WorkflowRequest
 
 
 PROMPTS = Path(__file__).with_name("prompts")
@@ -175,22 +175,76 @@ def review_cases(state: GraphState) -> dict:
     }}
 
 
+def reopen_cases(state: GraphState) -> dict:
+    """Put approved or rejected cases back into review so the tester can edit them again."""
+    workflow = state["workflow"]
+    if not workflow.get("cases"):
+        raise WorkflowConflict("There are no test cases to reopen. Generate them first.")
+    return {"workflow": {
+        **workflow,
+        "stage": "case_review",
+        # `approved_ids` is kept so the review starts from the last decision.
+        "content": "Test cases reopened for review.",
+    }}
+
+
+def load_plan(state: GraphState) -> dict:
+    """Bring a saved test plan version back into review so the tester can edit it again."""
+    action = state["action"]
+    if not action.plan_version_id:
+        raise ValueError("Choose a saved test plan version to load.")
+    plan = state["repository"].get_artifact_version_by_id(state["session_id"], action.plan_version_id)
+    if plan is None or plan.artifact_type != "test_plan":
+        raise ValueError("That test plan version was not found in this session.")
+    cases = [TestCase.model_validate(case) for case in plan.content.get("test_cases") or []]
+    if not cases:
+        raise ValueError(f"Test plan v{plan.version_number} has no test cases.")
+
+    context = state["context"]
+    allowed_ids = {item["element_id"] for item in context["elements"]}
+    missing = sorted({element_id for case in cases for element_id in case.element_ids} - allowed_ids)
+    if missing:
+        raise WorkflowConflict(
+            f"Test plan v{plan.version_number} uses elements that are not selected now: "
+            f"{', '.join(missing)}. Select them on the Inspect page (inspect the same page "
+            "again if needed), then load the plan again."
+        )
+    verify_cases(cases, allowed_ids)
+
+    evidence = plan.content.get("evidence_summary") or {}
+    return {"workflow": {
+        "context": context,
+        "stage": "case_review",
+        "question": None,
+        "clarification_meta": None,
+        "evidence_summary": evidence,
+        "answers": [],
+        "cases": [case.model_dump() for case in cases],
+        # All cases start approved, as they were in the saved plan.
+        "approved_ids": [case.test_id for case in cases],
+        "loaded_plan_version_id": plan.version_id,
+        "content": f"Loaded test plan v{plan.version_number} for editing.",
+    }}
+
+
 ACTIONS = {
     "design": ("design_cases", None),
-    "clarify": ("design_cases", "clarification"),
-    "approve_cases": ("review_cases", "case_review"),
+    "clarify": ("design_cases", ("clarification",)),
+    "approve_cases": ("review_cases", ("case_review",)),
+    "reopen_cases": ("reopen_cases", ("cases_approved", "cases_rejected")),
+    "load_plan": ("load_plan", None),
 }
 
 
 def next_node(state: GraphState) -> str:
     action = state["action"]
     workflow = state["workflow"]
-    node, required_stage = ACTIONS[action.action]
+    node, required_stages = ACTIONS[action.action]
     revision = workflow.get("revision")
-    if (required_stage or action.revision is not None) and action.revision != revision:
+    if (required_stages or action.revision is not None) and action.revision != revision:
         raise WorkflowConflict("This draft has changed. Reload it before continuing.")
-    if required_stage:
-        if workflow.get("stage") != required_stage:
+    if required_stages:
+        if workflow.get("stage") not in required_stages:
             raise WorkflowConflict("Complete the current review step before continuing.")
         if workflow["context"]["scope_key"] != state["context"]["scope_key"]:
             raise WorkflowConflict("The testing scope changed. Regenerate the cases for the new scope.")
@@ -200,7 +254,7 @@ def next_node(state: GraphState) -> str:
 
 
 builder = StateGraph(GraphState)
-for step in (design_cases, review_cases):
+for step in (design_cases, review_cases, reopen_cases, load_plan):
     builder.add_node(step.__name__, step)
     builder.add_edge(step.__name__, END)
 builder.add_conditional_edges(START, next_node, {node: node for node, _ in ACTIONS.values()})

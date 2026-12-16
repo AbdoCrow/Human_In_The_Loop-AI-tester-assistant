@@ -56,7 +56,9 @@ class DesignReply(RootModel[Clarification | CaseDrafts]):
 
 
 class WorkflowRequest(DraftModel):
-    action: Literal["design", "clarify", "approve_cases"] = "design"
+    action: Literal["design", "clarify", "approve_cases", "reopen_cases", "load_plan"] = "design"
     revision: int | None = Field(default=None, ge=1)
+    # Only for `load_plan`: the saved test plan version to bring back into review.
+    plan_version_id: str | None = Field(default=None, max_length=200)
     additional_requirements: str | None = Field(default=None, max_length=2000)
     approved_cases: list[TestCase] = Field(default_factory=list, max_length=8)
