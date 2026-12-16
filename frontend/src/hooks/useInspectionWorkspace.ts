@@ -368,6 +368,24 @@ export function useInspectionWorkspace() {
     setDetailElementId(elementId)
   }
 
+  /** Adds every given element to the selection (keeps the ones already chosen). */
+  function selectElements(elementIds: string[]) {
+    if (isBusy || !activeInspection) {
+      return
+    }
+    const valid = elementIds.filter((id) => findElementById(activeInspection.elements, id))
+
+    setSelectionByInspection((previous) => {
+      const nextSelections = new Map(previous)
+      const selectedIds = previous.get(activeInspection.inspection_id) ?? []
+      nextSelections.set(activeInspection.inspection_id, [
+        ...selectedIds,
+        ...valid.filter((id) => !selectedIds.includes(id)),
+      ])
+      return nextSelections
+    })
+  }
+
   function toggleElement(elementId: string) {
     if (isBusy || !activeInspection || !findElementById(activeInspection.elements, elementId)) {
       return
@@ -405,6 +423,7 @@ export function useInspectionWorkspace() {
     refreshPreview,
     selectInspection,
     selectElement,
+    selectElements,
     toggleElement,
     loadSavedSession,
   }

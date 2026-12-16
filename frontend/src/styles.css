@@ -3150,3 +3150,15 @@ input::placeholder {
   margin-top: 14px;
   font-size: 13px;
 }
+
+.elements-count-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.elements-count-row .elements-count {
+  margin: 0;
+}

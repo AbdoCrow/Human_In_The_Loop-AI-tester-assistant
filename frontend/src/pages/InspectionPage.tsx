@@ -21,6 +21,7 @@ interface InspectionPageProps {
   onRefreshPreview: (scrollDeltaX?: number, scrollDeltaY?: number) => Promise<void>
   onSelectElement: (elementId: string | null) => void
   onToggleElement: (elementId: string) => void
+  onSelectElements: (elementIds: string[]) => void
   onSetGoal: () => void
   canSetGoal: boolean
   disabled?: boolean
@@ -40,6 +41,7 @@ export default function InspectionPage({
   onRefreshPreview,
   onSelectElement,
   onToggleElement,
+  onSelectElements,
   onSetGoal,
   canSetGoal,
   disabled = false,
@@ -142,6 +144,7 @@ export default function InspectionPage({
             isLoading={isBusy}
             onSelectElement={onSelectElement}
             onToggleElement={onToggleElement}
+            onSelectElements={onSelectElements}
             disabled={disabled}
           />
           {inspection && !isBusy && (

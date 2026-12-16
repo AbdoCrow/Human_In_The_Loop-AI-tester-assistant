@@ -63,6 +63,7 @@ function App() {
     refreshPreview,
     selectInspection,
     selectElement,
+    selectElements,
     toggleElement,
     loadSavedSession,
   } = useInspectionWorkspace()
@@ -300,6 +301,7 @@ function App() {
               onRefreshPreview={refreshPreview}
               onSelectElement={selectElement}
               onToggleElement={toggleElement}
+              onSelectElements={selectElements}
               onSetGoal={() => navigateToPage('goal')}
               canSetGoal={canSetGoal}
               disabled={assistant.isSending}
