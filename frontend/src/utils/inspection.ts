@@ -38,6 +38,23 @@ export function findElementById(
   return matches.length === 1 ? matches[0] : null
 }
 
+/**
+ * Whether test cases can use this element: the same rule as the backend's
+ * `selected_context` (one exact match and a reusable locator).
+ */
+export function isTestableElement(
+  elements: InspectedElement[],
+  element: InspectedElement,
+): boolean {
+  const id = getElementId(element)
+  if (!id || findElementById(elements, id) !== element || element.match_count !== 1) {
+    return false
+  }
+  const css = element.reusable_locator
+  return Boolean(element.locator_strategy) ||
+    (typeof css === 'string' && css.trim().length > 0 && !css.startsWith('<Locator '))
+}
+
 export function getVisibleBox(
   element: InspectedElement,
   preview: InspectionPreview | null,

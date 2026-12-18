@@ -68,7 +68,13 @@ class ModelOutputError(Exception):
 
 
 def _send(url: str, payload: dict, headers: dict[str, str] | None = None) -> tuple[int, str]:
-    request_headers = {"Content-Type": "application/json", **(headers or {})}
+    # Explicit User-Agent: Cloudflare-fronted providers (e.g. Groq) reject urllib's default
+    # "Python-urllib/3.x" agent with HTTP 403 (error code 1010) before auth is even checked.
+    request_headers = {
+        "Content-Type": "application/json",
+        "User-Agent": "web-testing-assistant/1.0",
+        **(headers or {}),
+    }
     request = Request(
         url,
         data=json.dumps(payload).encode(),

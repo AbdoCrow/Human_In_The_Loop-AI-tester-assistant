@@ -5,9 +5,12 @@ import { findElementById, getElementId } from '../utils/inspection'
 
 const sessionStorageKey = 'web-testing-assistant.session-id'
 
+// Kept in localStorage (not sessionStorage) so closing the tab or restarting the
+// servers reopens the last session and its history instead of starting empty.
 function readStoredSessionId(): string | null {
   try {
-    return window.sessionStorage.getItem(sessionStorageKey) || null
+    return window.localStorage.getItem(sessionStorageKey) ||
+      window.sessionStorage.getItem(sessionStorageKey) || null
   } catch {
     return null
   }
@@ -16,10 +19,11 @@ function readStoredSessionId(): string | null {
 function storeSessionId(sessionId: string | null) {
   try {
     if (sessionId) {
-      window.sessionStorage.setItem(sessionStorageKey, sessionId)
+      window.localStorage.setItem(sessionStorageKey, sessionId)
     } else {
-      window.sessionStorage.removeItem(sessionStorageKey)
+      window.localStorage.removeItem(sessionStorageKey)
     }
+    window.sessionStorage.removeItem(sessionStorageKey)
   } catch {
     // The current session can still be used when browser storage is unavailable.
   }
@@ -364,6 +368,24 @@ export function useInspectionWorkspace() {
     setDetailElementId(elementId)
   }
 
+  /** Adds every given element to the selection (keeps the ones already chosen). */
+  function selectElements(elementIds: string[]) {
+    if (isBusy || !activeInspection) {
+      return
+    }
+    const valid = elementIds.filter((id) => findElementById(activeInspection.elements, id))
+
+    setSelectionByInspection((previous) => {
+      const nextSelections = new Map(previous)
+      const selectedIds = previous.get(activeInspection.inspection_id) ?? []
+      nextSelections.set(activeInspection.inspection_id, [
+        ...selectedIds,
+        ...valid.filter((id) => !selectedIds.includes(id)),
+      ])
+      return nextSelections
+    })
+  }
+
   function toggleElement(elementId: string) {
     if (isBusy || !activeInspection || !findElementById(activeInspection.elements, elementId)) {
       return
@@ -401,6 +423,7 @@ export function useInspectionWorkspace() {
     refreshPreview,
     selectInspection,
     selectElement,
+    selectElements,
     toggleElement,
     loadSavedSession,
   }

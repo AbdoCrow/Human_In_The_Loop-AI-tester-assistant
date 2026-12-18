@@ -134,8 +134,13 @@ function EvidencePanel({ evidence }: { evidence: EvidenceSummary }) {
 
 export function TestCaseReview({ workflow, disabled, onAction, onRegenerate }: Props) {
   const [drafts, setDrafts] = useState(workflow.cases)
-  const [rejected, setRejected] = useState<string[]>([])
   const inReview = workflow.stage === 'case_review'
+  // Reopened cases start from the last decision instead of all pending.
+  const [rejected, setRejected] = useState<string[]>(() =>
+    inReview && workflow.approved_ids.length > 0
+      ? workflow.cases.map((test) => test.test_id).filter((id) => !workflow.approved_ids.includes(id))
+      : [],
+  )
   const approved = drafts.filter((item) => !rejected.includes(item.test_id))
 
   function statusFor(id: string) {
@@ -190,6 +195,13 @@ export function TestCaseReview({ workflow, disabled, onAction, onRegenerate }: P
         <button type="button" className="button button-secondary" disabled={disabled} onClick={() => void onRegenerate()}>
           Regenerate test cases
         </button>
+        {!inReview && (
+          <button type="button" className="button button-secondary" disabled={disabled}
+            title="Edit these test cases again and re-approve them without regenerating"
+            onClick={() => void onAction('reopen_cases')}>
+            Reopen for editing
+          </button>
+        )}
         {inReview && (
           <button type="button" className="button button-primary" disabled={disabled} onClick={() => void onAction(
             'approve_cases',

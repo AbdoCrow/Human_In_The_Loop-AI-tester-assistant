@@ -5,6 +5,7 @@ import {
   getElementId,
   getElementLabel,
   getVisibleBox,
+  isTestableElement,
 } from '../utils/inspection'
 import { EmptyState } from './EmptyState'
 import { Icon } from './Icon'
@@ -16,6 +17,7 @@ interface InspectedElementsListProps {
   isLoading: boolean
   onSelectElement: (elementId: string | null) => void
   onToggleElement: (elementId: string) => void
+  onSelectElements: (elementIds: string[]) => void
   disabled?: boolean
 }
 
@@ -38,6 +40,7 @@ export function InspectedElementsList({
   isLoading,
   onSelectElement,
   onToggleElement,
+  onSelectElements,
   disabled = false,
 }: InspectedElementsListProps) {
   const [search, setSearch] = useState('')
@@ -55,6 +58,13 @@ export function InspectedElementsList({
 
     return isSelected || JSON.stringify(element).toLocaleLowerCase().includes(searchTerm)
   })
+
+  // "Select all" follows the search, and skips elements tests cannot use.
+  const selectableIds = visibleElements
+    .filter((element) => isTestableElement(elements, element))
+    .map((element) => getElementId(element) as string)
+  const unselectedIds = selectableIds.filter((id) => !selectedElementIds.includes(id))
+  const skippedCount = visibleElements.length - selectableIds.length
 
   let positionMessage: string | null = null
 
@@ -121,10 +131,24 @@ export function InspectedElementsList({
         </div>
       ) : (
         <>
-          <p className="elements-count" role="status">
-            {searchTerm && visibleElements.length + ' of '}
-            {elements.length} {elements.length === 1 ? 'element' : 'elements'}
-          </p>
+          <div className="elements-count-row">
+            <p className="elements-count" role="status">
+              {searchTerm && visibleElements.length + ' of '}
+              {elements.length} {elements.length === 1 ? 'element' : 'elements'}
+            </p>
+            <button
+              type="button"
+              className="text-button"
+              disabled={isLoading || disabled || unselectedIds.length === 0}
+              title={skippedCount > 0
+                ? `${skippedCount} element${skippedCount === 1 ? ' has' : 's have'} no unique, reusable locator and will be skipped.`
+                : undefined}
+              onClick={() => onSelectElements(unselectedIds)}
+            >
+              {searchTerm ? 'Select all matching' : 'Select all'}
+              {unselectedIds.length > 0 && ` (${unselectedIds.length})`}
+            </button>
+          </div>
 
           {selectedElements.length > 0 && (
             <div className="inspection-selection">

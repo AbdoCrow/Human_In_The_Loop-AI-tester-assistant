@@ -1377,6 +1377,20 @@ textarea:disabled {
   overflow-wrap: anywhere;
 }
 
+.saved-plans {
+  display: grid;
+  gap: 12px;
+  justify-items: start;
+  margin-top: 18px;
+  padding: 16px;
+  min-width: 0;
+}
+
+.saved-plans .panel-heading,
+.saved-plans .version-picker {
+  justify-self: stretch;
+}
+
 .test-case-review {
   display: grid;
   gap: 16px;
@@ -3135,4 +3149,16 @@ input::placeholder {
   gap: 6px;
   margin-top: 14px;
   font-size: 13px;
+}
+
+.elements-count-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.elements-count-row .elements-count {
+  margin: 0;
 }
